@@ -1180,6 +1180,12 @@
         document.addEventListener("local-game-action", function (event) {
             var { game, phase } = event.detail;
             if (currentGame != game) { return; }
+            if (phase == "stale") {
+                game.databaseRef.once("value").then(snapshot => {
+                    if (currentGame == game && currentGameListener) { currentGameListener(snapshot); }
+                }).catch(error => console.error("Kunne ikke hente spillet på nytt.", error));
+                return;
+            }
             if (phase == "failed" || phase == "rejected") {
                 showGameToast("Kunne ikke lagre handlingen. Henter spillet på nytt.", game);
                 game.connectionOnline = false;
@@ -2030,6 +2036,7 @@
                     connectingGame.ts = snapshotRecord.ts;
                     connectingGame.lastHumanActionAt = snapshotRecord.lastHumanActionAt ?? null;
                     connectingGame.exchangeReceipts = snapshotRecord.exchangeReceipts || [];
+                    connectingGame.adoptRevision(snapshotRecord.rev);
                     connection.receive(snapshotRecord);
                     syncExchangeSummary(connectingGame);
                     if (connectingGame.status == "F") {

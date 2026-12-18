@@ -4203,11 +4203,12 @@ test("secret card style requires an exact case-insensitive eligible player name"
     }
 });
 
-function setupGame({ deferProfileTransactions = false, autoPass = false } = {}) {
+function setupGame({ deferProfileTransactions = false, autoPass = false, globals = {} } = {}) {
     const profileRecords = {};
     const pendingProfileTransactions = [];
     const types = loadGame(null, {
         getCookie: key => key == "AutoPass" ? String(autoPass) : null,
+        ...globals,
         firebase: {
             database: () => ({
                 ref(path) {
@@ -6311,4 +6312,132 @@ test("the shuffle ticker refreshes the hand on the same clock that ends the rule
             `offset ${serverOffset}: the post-shuffle render must not see a paused turn`);
         assert.ok(refreshes[0][0] + serverOffset >= 13000 && refreshes[0][0] + serverOffset < 13040);
     }
+});
+
+function staleSaveFixture(stored, options = {}) {
+    const fixture = setupGame(options);
+    const state = { record: stored, rejected: 0 };
+    fixture.game.databaseRef = { transaction(transform, complete) {
+        const next = transform(state.record);
+        if (next === undefined) { state.rejected++; } else { state.record = next; }
+        if (complete) { complete(null, next !== undefined, { val: () => state.record }); }
+    } };
+    return { ...fixture, state };
+}
+
+test("a save built on an older stored game is dropped instead of rolling back newer moves", () => {
+    const { game, state } = staleSaveFixture(
+        { status: "S", runde: 1, shuffleStartedAt: null, rev: "newer", sinTur: 2, spillere: "newer hands" });
+    game.adoptRevision("older");
+    game.save();
+    assert.equal(state.rejected, 1);
+    assert.equal(state.record.spillere, "newer hands");
+    assert.equal(state.record.sinTur, 2);
+
+    game.adoptRevision("newer");
+    game.save();
+    assert.equal(state.rejected, 1, "A save built on the stored game is written");
+    assert.equal(state.record.sinTur, 1);
+    assert.notEqual(state.record.rev, "newer", "Every write stamps a new revision");
+    const firstOwnRevision = state.record.rev;
+    game.save();
+    assert.equal(state.rejected, 1, "A second save may follow the client's own unconfirmed save");
+    assert.notEqual(state.record.rev, firstOwnRevision);
+});
+
+test("stale saves cannot reopen the exchange or overwrite a newer round", () => {
+    const reopened = staleSaveFixture({ status: "S", runde: 1, shuffleStartedAt: 500, rev: "playing" });
+    Object.assign(reopened.game, { status: "G", shuffleStartedAt: 500, piles: [] });
+    reopened.game.adoptRevision("exchanging");
+    reopened.game.save();
+    assert.equal(reopened.state.record.status, "S", "A late exchange save cannot pull the round back from play");
+
+    const finished = staleSaveFixture({ status: "G", runde: 1, shuffleStartedAt: 900, rev: "next-round" });
+    Object.assign(finished.game, { status: "F", shuffleStartedAt: 500 });
+    finished.game.adoptRevision("results");
+    finished.game.save();
+    assert.equal(finished.state.record.status, "G", "A late results save cannot undo the next round");
+    assert.equal(finished.state.record.shuffleStartedAt, 900);
+});
+
+test("saves that merge or start a round by design are written even when the stored game moved on", () => {
+    const exchange = staleSaveFixture({ status: "G", runde: 1, shuffleStartedAt: 500, rev: "other", spillBunke: [] });
+    Object.assign(exchange.game, { status: "G", shuffleStartedAt: 500, piles: [] });
+    exchange.game.adoptRevision("mine");
+    exchange.game.save();
+    assert.equal(exchange.state.rejected, 0, "Exchange saves merge with other players' saves");
+
+    const start = staleSaveFixture({ status: "F", runde: 1, shuffleStartedAt: 500, rev: "other" });
+    Object.assign(start.game, { status: "S", shuffleStartedAt: 900 });
+    start.game.adoptRevision("mine");
+    start.game.save();
+    assert.equal(start.state.rejected, 0, "The single round start after a vote has nobody to retry it");
+    assert.equal(start.state.record.shuffleStartedAt, 900);
+
+    const legacy = staleSaveFixture({ status: "S", runde: 1, shuffleStartedAt: null });
+    legacy.game.save();
+    legacy.game.save();
+    assert.equal(legacy.state.rejected, 0, "A game stored before revisions existed keeps saving");
+});
+
+test("a dropped background save asks the client to reload, and a leaving player's save is always written", () => {
+    const events = [];
+    const { game, players, state } = staleSaveFixture(
+        { status: "S", runde: 1, shuffleStartedAt: null, rev: "newer" },
+        { globals: { document: { dispatchEvent: event => events.push(event.detail.phase) },
+            CustomEvent: class { constructor(type, init) { this.detail = init.detail; } } } });
+    game.adoptRevision("older");
+    game.save();
+    assert.deepEqual(events, ["stale"]);
+
+    const guest = new players[0].constructor("Guest", "guest-key");
+    players.push(guest);
+    Object.assign(game, { lastHumanActionAt: Date.now(), localPlayerName: "Human" });
+    players.forEach((player, index) => { player.turn = index == 1 ? 1 : 0; });
+    game.leavePlayer(guest);
+    assert.equal(state.rejected, 1, "Nobody is left to retry a leave, so it is not dropped");
+    assert.equal(Array.from(state.record.spillere).length, 4);
+});
+
+test("a player leaving on the results screen cannot break the next round", () => {
+    for (const leavingPlacement of [1, 2, 3, 4]) {
+        const { game, players } = setupGame();
+        const guest = new players[0].constructor("Guest", "guest-key");
+        players.push(guest);
+        const remaining = [1, 2, 3, 4].filter(placement => placement != leavingPlacement);
+        players.forEach(player => { player.placement = player === guest ? leavingPlacement : remaining.shift(); });
+        Object.assign(game, { status: "F", hostName: "Human", localPlayerName: "Human",
+            lastHumanActionAt: Date.now() });
+        game.save = () => {};
+        game.leavePlayer(guest);
+        assert.equal(game.players.length, 3);
+        game.startGame();
+        assert.ok(game.players.every(player => player.cards.length == 17));
+        if (leavingPlacement == 4) {
+            // The three who remain still rank 1 to 3, so they keep their roles and trade.
+            assert.equal(game.status, "G");
+            continue;
+        }
+        assert.equal(game.status, "S", `placement ${leavingPlacement} left: the round starts without an exchange`);
+        assert.ok(game.players.every(player => player.placement == 0 && player.lastPlacement == 0));
+    }
+});
+
+test("a complete ranking still trades after the results screen, and a lone player returns to the lobby", () => {
+    const ranked = setupGame();
+    ranked.players.forEach((player, index) => { player.placement = index + 1; });
+    Object.assign(ranked.game, { status: "F", hostName: "Human", localPlayerName: "Human",
+        lastHumanActionAt: Date.now() });
+    ranked.game.save = () => {};
+    ranked.game.startGame();
+    assert.equal(ranked.game.status, "G");
+
+    const alone = setupGame();
+    alone.players.splice(1);
+    alone.players[0].placement = 1;
+    Object.assign(alone.game, { status: "F", hostName: "Human", localPlayerName: "Human",
+        lastHumanActionAt: Date.now() });
+    alone.game.save = () => {};
+    alone.game.startGame();
+    assert.equal(alone.game.status, "O");
 });

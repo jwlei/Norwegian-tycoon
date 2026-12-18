@@ -225,6 +225,25 @@ class PresidentPlayer extends Player {
     }
 }
 
+function newSaveRevision() {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// A save writes the whole local game. If the stored game has moved on since this client last saw it,
+// writing would roll other players' moves back, so the save is dropped and the client reloads instead.
+function isStaleSave(current, update, knownRevisions) {
+    if (knownRevisions == null || current.rev == null || knownRevisions.includes(current.rev)) { return false; }
+    var sameRound = current.shuffleStartedAt == update.shuffleStartedAt && current.runde == update.runde;
+    // Lobby and exchange saves from several players are merged further down.
+    if (current.status == update.status && (current.status == "O" || (current.status == "G" && sameRound))) {
+        return false;
+    }
+    // The vote winner starts the next round or reopens the lobby exactly once; nobody would retry it.
+    if (Number(update.shuffleStartedAt) > Number(current.shuffleStartedAt || 0)) { return false; }
+    if (current.status == "F" && update.status == "O") { return false; }
+    return true;
+}
+
 class PresidentGame extends Game {
     constructor(id = null, isPublic = false, rules = {}) {
         super(id);
@@ -280,6 +299,9 @@ class PresidentGame extends Game {
             throw ("Sluttavstemningen må være ferdig før neste runde starter.");
         }
         this.endGameVoteResolvedForStart = false;
+        if (this.status == "F" && this.players.length < 2) { return this.returnToLobby(); }
+        // Someone left on the results screen: the roles no longer add up, so everyone starts neutral.
+        if (this.status == "F" && !this.hasCompleteRanking()) { this.clearRanking(); }
         this.lastHumanActionAt = GamePresence.now();
         this.shuffleStartedAt = GamePresence.now();
         this.fastForward = false;
@@ -288,6 +310,24 @@ class PresidentGame extends Game {
             this.gameEndVote = null;
         }
         return super.startGame();
+    }
+    hasCompleteRanking() {
+        var placements = this.players.map(player => player.placement).sort((a, b) => a - b);
+        return placements.every((placement, index) => placement == index + 1);
+    }
+    clearRanking() {
+        this.players.forEach(player => {
+            player.placement = 0;
+            player.lastPlacement = 0;
+            player.presidentStreak = 0;
+            player.bomsStreak = 0;
+        });
+    }
+    // Remembers which stored revision the local game was built from; see isStaleSave.
+    adoptRevision(revision) {
+        if (revision == null) { this.revisions = null; return; }
+        var index = (this.revisions || []).indexOf(revision);
+        this.revisions = index < 0 ? [revision] : this.revisions.slice(index);
     }
     assertSessionActive() {
         if (this.localWritePending) { throw ("Venter på at handlingen lagres."); }
@@ -404,6 +444,11 @@ class PresidentGame extends Game {
         var exchangeAction = this.pendingExchangeAction;
         delete this.pendingExchangeAction;
         var snapshotUpdate = update;
+        // The client's own unconfirmed saves count as known, so a quick second save is not dropped.
+        var knownRevisions = this.leaving === true || this.revisions == null ? null : this.revisions.slice();
+        var revision = newSaveRevision();
+        this.revisions = (this.revisions || []).concat(revision).slice(-16);
+        var stale = false;
         var failed = error => {
             if (failureReported) { return; }
             failureReported = true;
@@ -418,6 +463,7 @@ class PresidentGame extends Game {
                 if (current == null) {
                     if (!allowCreate) { return; }
                     return Object.assign({}, update, {
+                        rev: revision,
                         lastHumanActionAt: firebase.database.ServerValue?.TIMESTAMP ?? update.lastHumanActionAt
                     });
                 }
@@ -426,6 +472,8 @@ class PresidentGame extends Game {
                     return current.status == "V" ? undefined : Object.assign({}, current, { status: "V" });
                 }
                 if (expiredLocally) { return; }
+                stale = !exchangeAction && isStaleSave(current, update, knownRevisions);
+                if (stale) { return; }
                 if (exchangeAction) {
                     if (current.status != "G" || current.shuffleStartedAt != update.shuffleStartedAt ||
                         current.runde != update.runde) { return; }
@@ -461,7 +509,7 @@ class PresidentGame extends Game {
                 var lastHumanActionAt = baseline != null
                     ? (hasLastAction ? Math.max(Number(baseline), update.lastHumanActionAt) : Number(baseline))
                     : update.lastHumanActionAt;
-                var next = Object.assign({}, current, update, { lastHumanActionAt });
+                var next = Object.assign({}, current, update, { lastHumanActionAt, rev: revision });
                 // Only the host changes the rules; other clients must not write back a stale copy.
                 if (!isLobbyHost(this) && current.regler != null) { next.regler = current.regler; }
                 if (current.shuffleStartedAt == update.shuffleStartedAt && current.runde == update.runde) {
@@ -528,6 +576,13 @@ class PresidentGame extends Game {
                 }
                 this.updatePublicListing();
                 notifyLocalAction(committed ? "saved" : "rejected", snapshot);
+                // A dropped bot move or timer save has no player waiting on it, so reload quietly.
+                if (!committed && stale && !localAction && typeof document != "undefined" &&
+                    typeof document.dispatchEvent == "function") {
+                    document.dispatchEvent(new CustomEvent("local-game-action", {
+                        detail: { game: this, phase: "stale", snapshot }
+                    }));
+                }
             }, allowCreate === true);
         } else {
             write = this.databaseRef.update(update);
@@ -892,12 +947,7 @@ class PresidentGame extends Game {
         this.save();
     }
     resetPreservedLobbyPlacements() {
-        this.players.forEach(player => {
-            player.placement = 0;
-            player.lastPlacement = 0;
-            player.presidentStreak = 0;
-            player.bomsStreak = 0;
-        });
+        this.clearRanking();
         this.preservePlayerOrderOnStart = this.lobbyPlayerOrder === true;
         this.shufflePlayerOrder = this.lobbyPlayerOrder !== true;
     }
@@ -1346,14 +1396,20 @@ class PresidentGame extends Game {
             this.hostKey = nextHost ? nextHost.playerKey : null;
             this.hostName = nextHost ? nextHost.name : null;
         }
-        if (this.status == "S") { player.gaveUp = true; }
-        if (this.status != "G") {
-            return super.leavePlayer(player);
-        }
-        player.gaveUp = true;
-        if (player.leaveAfterExchange !== true) {
-            player.leaveAfterExchange = true;
-            this.save();
+        // The leaver stops listening, so nobody could retry a dropped save: it is always written.
+        this.leaving = true;
+        try {
+            if (this.status == "S") { player.gaveUp = true; }
+            if (this.status != "G") {
+                return super.leavePlayer(player);
+            }
+            player.gaveUp = true;
+            if (player.leaveAfterExchange !== true) {
+                player.leaveAfterExchange = true;
+                this.save();
+            }
+        } finally {
+            this.leaving = false;
         }
         if (isLobbyHost(this)) { playBotTurn(this, player); }
         return player;
