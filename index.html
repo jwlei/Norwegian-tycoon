@@ -559,7 +559,7 @@
                 try {
                     await navigator.share({
                         title: "Boms og President",
-                        text: "Bli med i spillet mitt:",
+                        text: window.I18n ? window.I18n.msg("Bli med i spillet mitt:") : "Bli med i spillet mitt:",
                         url: inviteUrl
                     });
                     status.textContent = "Invitasjonen er delt.";
@@ -640,8 +640,12 @@
     <div id="dialogCannotPlay" class="dialog-container">
         <div class="dialog-window">
             <div class="dialog-title">Du kan ikke legge på det kortet nå.</div>
-            <div class="dialogBody">Legg på like mange kort med samme eller høyere verdi: singel på singel, par på par, tress på tress og fire like på fire like. Kløver 3 er jokeren og kan legges på alt unntatt fire like. Fire like lagt samlet kan slås av høyere fire like; ellers ryddes bunken.</div>
-            <p class="dialogBody">Fire like fra singler eller to par rydder bunken og kan ikke slås.</p>
+            <p id="cannotPlayReason" class="dialogBody"></p>
+            <div id="cannotPlayStandardRules">
+                <div class="dialogBody">Legg på like mange kort med samme eller høyere verdi: singel på singel, par på par, tress på tress og fire like på fire like. Kløver 3 er jokeren og kan legges på alt unntatt fire like. Fire like lagt samlet kan slås av høyere fire like; ellers ryddes bunken.</div>
+                <p class="dialogBody">Fire like fra singler eller to par rydder bunken og kan ikke slås.</p>
+            </div>
+            <p id="cannotPlayCustomRules" class="dialogBody" hidden>Dette spillet har egne regler for hva du kan legge. Les dem under Regler.</p>
             <div class="dialog-footer"><button type="button" onclick="showDialog('CannotPlay', false);">Lukk</button></div>
         </div>
     </div>
@@ -675,7 +679,7 @@
                 <section>
                     <h3>3. Pass og nytt bord</h3>
                     <div class="play-guide__flow" aria-hidden="true"><span>Pass</span><b>→</b><span>Pass</span><b>→</b><span>↻</span></div>
-                    <p>Når alle andre passer, ryddes bordet. Siste utspiller starter igjen. Er spilleren ferdig, starter neste aktive spiller i turrekkefølgen.</p>
+                    <p>Passer du, står du over til bordet er ryddet. Når alle andre passer, ryddes bordet. Siste utspiller starter igjen. Er spilleren ferdig, starter neste aktive spiller i turrekkefølgen.</p>
                 </section>
                 <section>
                     <h3>4. Spesialkort</h3>
@@ -698,6 +702,7 @@
                 <button type="button" class="play-guide-shortcut" onclick="showDialog('Rules', false); showDialog('PlayGuide', true);">Visuell spillguide</button>
                 <section id="customRulesSection" hidden>
                     <h3>Egne regler i dette spillet</h3>
+                    <p>Disse reglene gjelder foran standardreglene under.</p>
                     <ul id="customRulesSectionList"></ul>
                 </section>
                 <section>
@@ -707,7 +712,7 @@
                         <li><strong>Hvem starter:</strong> <span>Hjerter 3 starter første runde, eller en tilfeldig spiller med to spillere. Deretter starter Boms.</span></li>
                         <li><strong>Legg ut:</strong> <span>Match antall og lik/høyere verdi. Tomt bord: singel, par, tress eller fire like.</span></li>
                         <li><strong>Kortstyrke:</strong> <span>3–10, knekt, dame, konge, ess, 2.</span></li>
-                        <li><strong>Pass:</strong> <span>Du kan passe på enhver hånd, også når bordet er tomt. Når alle andre passer på en bunke, ryddes bordet; siste utspiller starter igjen, eller neste aktive spiller hvis hen er ferdig.</span></li>
+                        <li><strong>Pass:</strong> <span>Du kan passe på enhver hånd, også når bordet er tomt. Passer du på en bunke, står du over til bordet er ryddet. Når alle andre passer på en bunke, ryddes bordet; siste utspiller starter igjen, eller neste aktive spiller hvis hen er ferdig.</span></li>
                     </ul>
                 </section>
                 <section>
@@ -895,18 +900,18 @@
     <script src="js/identity.js?rev=1d5df15b"></script>
     <script src="js/bot.js?rev=79b906c6"></script>
     <script src="js/presence.js?rev=a769c390"></script>
-    <script src="js/game.js?rev=7b7b1471"></script>
-    <script src="js/layout.js?rev=8ef10ac9"></script>
+    <script src="js/game.js?rev=cd40594e"></script>
+    <script src="js/layout.js?rev=cc477b8e"></script>
     <script src="js/layout-animations.js?rev=0a158790"></script>
-    <script src="js/layout-table.js?rev=cec0dc2a"></script>
-    <script src="js/layout-hand.js?rev=be2710e1"></script>
-    <script src="js/engine.js?rev=d1fe5f93"></script>
+    <script src="js/layout-table.js?rev=4aeb64f2"></script>
+    <script src="js/layout-hand.js?rev=38853682"></script>
+    <script src="js/engine.js?rev=aa9a877d"></script>
     <script src="js/bot-turn.js?rev=8a5ffc1d"></script>
     <script src="js/emotes.js?rev=b89ea81a"></script>
-    <script src="js/connection.js?rev=803067d0"></script>
-    <script src="js/custom-rules.js?rev=93bc16e9"></script>
+    <script src="js/connection.js?rev=443014bb"></script>
+    <script src="js/custom-rules.js?rev=0bf354e2"></script>
     <script src="js/leaderboard.js?rev=98194434"></script>
-    <script src="js/i18n.js?rev=2a341926"></script>
+    <script src="js/i18n.js?rev=6df72807"></script>
 </body>
 
 </html>

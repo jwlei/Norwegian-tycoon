@@ -951,6 +951,16 @@
             });
         }
 
+        // New rules switch off everyone's "Klar". The rules panel tells guests why until they are ready again;
+        // messages can't, because they are off by default and hidden in the lobby.
+        function noteChangedRules(game, previousRules, player) {
+            if (game.status != "O" || player?.ready === true) { game.rulesChanged = false; return; }
+            if (previousRules != null && !isLobbyHost(game) &&
+                JSON.stringify(normalizeCustomRules(previousRules)) != JSON.stringify(normalizeCustomRules(game.rules))) {
+                game.rulesChanged = true;
+            }
+        }
+
         function showGameToast(message, game, duration = game.fastForward === true ? 1000 : GAME_SPEED_MS[currentGameSpeed()], pauseId = null, endsTrick = false, includeInLog = true, extraLines = []) {
             if (game.status == "F") { hideGameToast(); return; }
             ensureGameLog(game);
@@ -1473,6 +1483,11 @@
             }).finally(() => { readinessInFlight = null; });
         }
 
+        function secondsLeftText(remaining) {
+            var seconds = Math.ceil(remaining / 1000);
+            return seconds == 1 ? "1 sekund igjen." : `${seconds} sekunder igjen.`;
+        }
+
         function handleRoundStartVote(game) {
             if (roundVoteRefreshTimer != null) {
                 clearTimeout(roundVoteRefreshTimer);
@@ -1501,7 +1516,7 @@
             if (countdown) {
                 countdown.textContent =
                     `${voteMap.size} av ${humanPlayers.length} har stemt.` +
-                    (remaining > 0 ? ` ${Math.ceil(remaining / 1000)} sekunder igjen.` : "");
+                    (remaining > 0 ? ` ${secondsLeftText(remaining)}` : "");
             }
             if (remaining <= 0) {
                 game.resolveNeutralRoundVote(true);
@@ -1556,7 +1571,7 @@
             if (countdown) {
                 countdown.textContent =
                     `${voteIds.size} av ${humanPlayers.length} har stemt.` +
-                    (remaining > 0 ? ` ${Math.ceil(remaining / 1000)} sekunder igjen.` : "");
+                    (remaining > 0 ? ` ${secondsLeftText(remaining)}` : "");
             }
             if (remaining <= 0) {
                 game.resolveGameEndVote(true);
@@ -2056,6 +2071,7 @@
                         connectingGame.hostName = hostRecord ? hostRecord.nick : null;
                     }
                     var storedRules = snapshotRecord["regler"] || {};
+                    var previousRules = connectingGame.rules;
                     connectingGame.rules = Object.assign({ showCardsOnly: storedRules["VisKunKort"] === true },
                         customRulesFromRecord(storedRules));
                     connectingGame.round = snapshotRecord["runde"];
@@ -2101,6 +2117,7 @@
                             });
                         }
                     }
+                    noteChangedRules(connectingGame, previousRules, connectingGame.getPlayer(currentPlayerName));
                     GameLayout.updateSharedView(connectingGame, connectingGame.getPlayer(currentPlayerName));
                     GameLayout.updatePlayerView(connectingGame, connectingGame.getPlayer(currentPlayerName));
                     syncPlayerCardAppearance(connectingGame);
@@ -2395,6 +2412,10 @@
                 playerWinsName == (currentPlayerName || readLastUsedPlayerName()) &&
                 requiredRounds != null && playerRoundsPlayed >= requiredRounds;
         }
+        function unlockText(count, countsWins = false) {
+            var unit = countsWins ? (count == 1 ? "seier" : "seire") : (count == 1 ? "runde" : "runder");
+            return `Krever ${count} ${unit}`;
+        }
         // The line under the title of the emote, foil and card style windows. Foils unlock by wins, the other two by rounds.
         function showUnlockProgress(id, countsWins, unlocked, total) {
             var messages = playerWinsLoading ? [countsWins ? "Henter seire…" : "Henter runder…"]
@@ -2432,7 +2453,7 @@
                 button.disabled =!unlocked || (currentGame != null && !["O", "F"].includes(currentGame.status));
                 row.classList.toggle("is-locked", !unlocked);
                 var unlock = button.querySelector(".card-style-option__unlock");
-                unlock.textContent = unlocked ? "" : localizedMessage(`Krever ${Card.styleUnlockRounds(row.dataset.cardStyle)} runder`);
+                unlock.textContent = unlocked ? "" : localizedMessage(unlockText(Card.styleUnlockRounds(row.dataset.cardStyle)));
                 unlock.hidden = unlocked;
                 var holder = row.querySelector(".card-style-option__cards");
                 if (holder != null && (holder.childElementCount == 0 || holder.dataset.foil != GameLayout.cardFoil())) {
@@ -2634,7 +2655,7 @@
                 var holder = row.querySelector(".card-style-option__cards");
                 var unlock = button.querySelector(".card-foil-option__unlock");
                 var requiredWins = Card.foilUnlockWins(row.dataset.cardFoil);
-                unlock.textContent = unlocked ? "" : `Krever ${requiredWins} seire`;
+                unlock.textContent = unlocked ? "" : unlockText(requiredWins, true);
                 unlock.hidden = unlocked;
                 if (holder.dataset.style == style) { return; }
                 holder.dataset.style = style;
@@ -3219,7 +3240,7 @@
             }
             if (currentGame && currentGame.round > 0) {
                 document.getElementById("gameStatusText").textContent =
-                    `Runde ${currentGame.round} - ${formatTime(currentGame.elapsedMinutes())}`;
+                    `Stikk ${currentGame.round} - ${formatTime(currentGame.elapsedMinutes())}`;
             } else {
                 document.getElementById("gameStatusText").textContent = "";
             }

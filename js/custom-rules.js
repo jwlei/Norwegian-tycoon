@@ -122,7 +122,7 @@ var CustomRulesUI = (function () {
         });
         actions.appendChild(save);
         if (presetJustSaved) {
-            actions.appendChild(make("span", "custom-rules-preset-status", "Lagret. Brukes i alle lobbyer du lager."));
+            actions.appendChild(make("span", "custom-rules-preset-status", "Lagret. Kan velges i alle lobbyer du lager."));
         }
         row.append(text, options, actions);
         return row;

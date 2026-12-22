@@ -280,7 +280,7 @@ GameLayout.extend(class {
                 var exchangeHeading = document.createElement("div");
                 exchangeHeading.className = "exchange-panel__heading";
                 var heading = document.createElement("strong");
-                heading.textContent = `Kortbytte før runde ${game.round}`;
+                heading.textContent = "Kortbytte";
                 exchangeHeading.append(heading);
                 table.appendChild(exchangeHeading);
                 game.piles.forEach(exchange => {

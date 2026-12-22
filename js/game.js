@@ -45,7 +45,7 @@ var cardHandInertiaFrame = null;
 var cardHandScrollVersion = 0;
 var invalidCardAttemptRound = null;
 var invalidCardAttemptCount = 0;
-var invalidCardWarningShown = false;
+var invalidCardWarningDeal = null;
 
 function getExchangeId(exchange) {
     return exchange.id || `${exchange.tradeId || "exchange"}:${exchange.from}:${exchange.to}`;
@@ -100,7 +100,7 @@ const CUSTOM_RULES = [
         id: "openPass", record: "AapentPass", category: "play",
         title: "Åpent pass",
         summary: "Når noen legger nye kort, kan de som har passet spille igjen.",
-        details: "Pass gjelder bare kortene som ligger øverst. Når noen legger nye kort, kan de som har passet spille igjen. Bunken ryddes når alle andre har passet på de samme kortene."
+        details: "Pass gjelder bare kortene som ligger øverst. Når noen legger nye kort, kan de som har passet spille igjen. Bunken ryddes når alle andre har passet på de samme kortene. Regelen har ingen virkning med to spillere."
     },
     {
         id: "twoClears", record: "ToerKuppkort", category: "play",
@@ -118,7 +118,7 @@ const CUSTOM_RULES = [
         id: "reversingNine", record: "NiereSnur", category: "play",
         title: "Niere snur retningen",
         summary: "Hver gang noen legger niere, snur spillretningen ut runden.",
-        details: "Hver gang noen legger en eller flere niere, snur spillretningen. Den gjelder ut runden eller til neste nier, og neste runde starter i vanlig retning."
+        details: "Hver gang noen legger en eller flere niere, snur spillretningen. Den gjelder ut runden eller til neste nier, og neste runde starter i vanlig retning. Regelen har ingen virkning med to spillere."
     },
     {
         id: "clubThreeBeatsFour", record: "Klover3SlarFireLike", category: "play", conflicts: ["fourAlwaysClears"],
@@ -136,7 +136,7 @@ const CUSTOM_RULES = [
         id: "tradeOne", record: "BytteEttKort", category: "trade", conflicts: ["tradeThree"],
         title: "Bytt ett kort",
         summary: "President og Boms bytter ett kort. Visepresident og Viseboms bytter ikke.",
-        details: "President og Boms bytter ett kort, uansett antall spillere. Visepresident og Viseboms bytter alltid ett kort færre, så med fire spillere bytter de ikke."
+        details: "President og Boms bytter ett kort, uansett antall spillere. Visepresident og Viseboms bytter alltid ett kort færre, så med fire spillere bytter de ikke. Regelen har ingen virkning med to spillere."
     },
     {
         id: "tradeThree", record: "BytteTreKort", category: "trade", conflicts: ["tradeOne"],
@@ -515,17 +515,31 @@ function nudgeInvalidCard(cardElement) {
     }
 }
 
-function showInvalidCardWarning(game, cardElement = null) {
+// Why the engine refuses these cards, or "" when it has no reason to give.
+function invalidCardReason(game, cards) {
+    if (cards.length == 0) { return ""; }
+    var info = {};
+    if (!game.canPlayRank(game.players[game.turn], cards[0].strengthRank, info)) { return info.text; }
+    // The value is fine, so the number of cards is wrong.
+    return info.pile.length == 1 ? "Du må legge ett kort." : `Du må legge ${info.pile.length} like kort.`;
+}
+
+function showInvalidCardWarning(game, cardElement = null, cards = []) {
     nudgeInvalidCard(cardElement);
     var roundKey = `${game.id}:${game.round}`;
     if (invalidCardAttemptRound != roundKey) {
         invalidCardAttemptRound = roundKey;
         invalidCardAttemptCount = 0;
-        invalidCardWarningShown = false;
     }
     invalidCardAttemptCount++;
-    if (invalidCardAttemptCount >= 3 && !invalidCardWarningShown) {
-        invalidCardWarningShown = true;
+    // The round number counts tricks, so the deal is told apart by when it was shuffled.
+    var dealKey = `${game.id}:${game.shuffleStartedAt}`;
+    if (invalidCardAttemptCount >= 3 && invalidCardWarningDeal != dealKey) {
+        invalidCardWarningDeal = dealKey;
+        var hasPlayRules = activeCustomRules(game.rules).some(rule => rule.category == "play");
+        document.getElementById("cannotPlayReason").textContent = invalidCardReason(game, cards);
+        document.getElementById("cannotPlayStandardRules").hidden = hasPlayRules;
+        document.getElementById("cannotPlayCustomRules").hidden = !hasPlayRules;
         showDialog("CannotPlay", true);
     }
 }

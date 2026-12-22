@@ -401,13 +401,14 @@ class GameLayout {
         var rules = activeCustomRules(game.rules);
         if (!rules.some(rule => rule.id == GameLayout.openCustomRule)) { GameLayout.openCustomRule = null; }
         var panel = this.el("customRulesPanel");
-        panel.hidden = game.status != "O" || (rules.length == 0 && !isLobbyHost(game));
+        panel.hidden = game.status != "O" || (rules.length == 0 && !isLobbyHost(game) && !game.rulesChanged);
         if (!panel.hidden) { this.renderCustomRulesPanel(panel, game, rules); }
     }
     static renderCustomRulesPanel(panel, game, rules) {
         var host = isLobbyHost(game);
         var seats = Math.max(2, game.players.length);
-        var signature = JSON.stringify([rules.map(rule => rule.id), host, seats, GameLayout.openCustomRule]);
+        var signature = JSON.stringify([game.id, rules.map(rule => rule.id), host, seats, GameLayout.openCustomRule,
+            game.rulesChanged === true]);
         if (panel.dataset.signature == signature) { return; }
         panel.dataset.signature = signature;
         var make = (tag, className, text) => {
@@ -419,15 +420,18 @@ class GameLayout {
         var edit = make("button", "custom-rules-edit", rules.length ? "Endre" : "Endre regler");
         edit.type = "button";
         edit.onclick = () => CustomRulesUI.openEditor(game);
-        // Without custom rules only the host sees the panel, as a single button.
+        var changed = game.rulesChanged && !host ? make("p", "custom-rules-hint", "Verten endret reglene. Alle må bli klare på nytt.") : null;
+        if (changed) { changed.setAttribute("role", "status"); }
+        // Without custom rules only the host sees the panel, as a single button, or a guest who must hear they were removed.
         panel.classList.toggle("is-empty", rules.length == 0);
-        if (!rules.length) { panel.replaceChildren(edit); return; }
+        if (!rules.length) { panel.replaceChildren(changed || edit); return; }
         var head = make("div", "custom-rules-panel__head");
         var heading = make("span", "custom-rules-panel__heading");
         heading.appendChild(make("span", "custom-rules-panel__title", "Regler"));
         head.appendChild(heading);
         if (host) { head.appendChild(edit); }
         panel.replaceChildren(head);
+        if (changed) { panel.appendChild(changed); }
         var chips = make("ul", "custom-rules-chips");
         rules.forEach(rule => {
             var open = GameLayout.openCustomRule == rule.id;

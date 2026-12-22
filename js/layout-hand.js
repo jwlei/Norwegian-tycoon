@@ -439,7 +439,7 @@ GameLayout.extend(class {
                         selectCardsForSwipe(activeDrag.card))) {
                     keepDragPosition = playSelectedCards(GameLayout.cardThrowMotion(activeDrag, event, element));
                 } else {
-                    showInvalidCardWarning(game);
+                    showInvalidCardWarning(game, null, [activeDrag.card]);
                 }
             }
             if (activeDrag.axis == "horizontal") {
@@ -655,7 +655,7 @@ GameLayout.extend(class {
             if (selectedCards.length == 0) { return false; }
             var pile = new CardPile(player.name, ...selectedCards);
             if (!game.canPlayPile(player, pile)) {
-                showInvalidCardWarning(game);
+                showInvalidCardWarning(game, null, selectedCards);
                 return false;
             }
             if (motion && typeof motion.x == "number") { pile.motion = CardPile.normalizeMotion(motion); }
@@ -886,7 +886,7 @@ GameLayout.extend(class {
                                         return;
                                     }
                                     if (!playableStrengths.has(k.strengthRank)) {
-                                        showInvalidCardWarning(game, cardButton);
+                                        showInvalidCardWarning(game, cardButton, [k]);
                                         return;
                                     }
                                     autoSuggestedCardKeys.clear();

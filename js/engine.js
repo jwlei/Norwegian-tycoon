@@ -2330,12 +2330,14 @@ class PresidentGame extends Game {
         }
         if (!isClubThree && !isClearingTwo && strengthRank < topPile.strengthRank) {
             resultInfo.svar = false;
-            resultInfo.text = `Må legge på samme eller høyere enn ${topPile.strengthRank}.`;
+            resultInfo.text = hasCustomRule(this, "higherOnly")
+                ? `Må legge høyere enn ${topPile[0].getName(false).toLowerCase()}.`
+                : `Må legge på samme eller høyere enn ${topPile[0].getName(false).toLowerCase()}.`;
             return false;
         };
         if (!isClubThree && !isClearingTwo && strengthRank == topPile.strengthRank && hasCustomRule(this, "higherOnly")) {
             resultInfo.svar = false;
-            resultInfo.text = `Må legge høyere enn ${topPile.strengthRank}.`;
+            resultInfo.text = `Må legge høyere enn ${topPile[0].getName(false).toLowerCase()}.`;
             return false;
         };
         var cardCount = isClubThree ? 1 : (fourOfKindOnTop ? 4 : topPile.length);

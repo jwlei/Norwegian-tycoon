@@ -3791,7 +3791,7 @@ test("chat sharing opens the system share menu, and copies the link where there 
     const inviteUrl = "https://playboms.eu/?gameid=123";
     let copies = 0, copyWorks = true;
     const context = vm.createContext({
-        navigator: {},
+        window: {}, navigator: {},
         copyInviteLink: async () => { copies++; return copyWorks; },
         document: { getElementById: id => id == "dialogShareLinkStatus" ? status : { value: inviteUrl } }
     });
