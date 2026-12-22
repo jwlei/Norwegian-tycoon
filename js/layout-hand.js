@@ -443,8 +443,9 @@ GameLayout.extend(class {
             }
             if (!keepDragPosition) {
                 clearDragStyles();
+                // The raised cards were never redrawn, so they must stay the ones that get played.
+                restorePointerSelection(activeDrag);
                 if (!activeDrag.didMove) {
-                    restorePointerSelection(activeDrag);
                     clearCardDragPreview(element);
                 } else {
                     returnCardDragPreview(element);
@@ -697,6 +698,11 @@ GameLayout.extend(class {
             );
             return true;
         };
+        // A card still held down is only picked up, not chosen, so Play and Enter let go of it first.
+        var releaseHeldCard = function () {
+            if (handScrollDrag) { element.onpointercancel(); }
+        };
+        playButton.onpointerdown = releaseHeldCard;
         var canPlayCaughtCards = function (cards) {
             return cards.length > 0 && playableStrengths.has(cards[0].strengthRank) &&
                 game.canPlayPile(player, new CardPile(player.name, ...cards));
@@ -950,6 +956,7 @@ GameLayout.extend(class {
                         cardButton.onkeydown = function (event) {
                             if ((event.key == "Enter" || event.key == " ") && !event.repeat) {
                                 event.preventDefault();
+                                releaseHeldCard();
                                 if (game.status == "S" && selectedCardKeys.has(cardKey)) {
                                     playSelectedCards();
                                 } else {

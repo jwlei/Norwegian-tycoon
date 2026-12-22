@@ -2518,3 +2518,85 @@ test("unplayable or vanished cards are not caught and keep gliding back", () => 
     rebuilt.timer.callback();
     assert.equal(rebuilt.body.children.length, 0);
 });
+
+function heldHandFixture({ mode = "button", type = "mouse", hand = [[1, 4], [2, 4], [1, 13]], top = null } = {}) {
+    const f = roundStartHandFixture({ mode });
+    const { PresidentCard } = f.types;
+    const CardPile = vm.runInContext("CardPile", f.context);
+    let time = 50000;
+    f.now = time;
+    f.player.cards = hand.map(card => new PresidentCard(...card));
+    if (top) { f.game.piles = [new CardPile("Other", ...top.map(card => new PresidentCard(...card)))]; }
+    f.render();
+    const card = key => f.cards().find(candidate => candidate.dataset.cardKey == key);
+    const event = (target, x, y) => ({ clientX: x, clientY: y, pointerId: 1, pointerType: type,
+        button: 0, isPrimary: true, target, preventDefault() {} });
+    const settle = () => {
+        f.timers.splice(0).forEach(timer => timer.callback());
+        // The fixture's window.setTimeout never fires, so end the click suppression by hand.
+        vm.runInContext("suppressNextCardClick = false", f.context);
+    };
+    const press = key => f.hand.onpointerdown(event(card(key), 100, 500));
+    // Slow, and released below the table: the card is put back rather than flicked or dropped.
+    const putBack = (key, points = [[100, 440], [100, 480]]) => {
+        const target = card(key);
+        f.hand.onpointerdown(event(target, 100, 500));
+        for (const [x, y] of points) {
+            f.now = time += 400;
+            f.hand.onpointermove(event(target, x, y));
+        }
+        f.now = time += 400;
+        f.hand.onpointerup(event(target, ...points.at(-1)));
+        settle();
+    };
+    const armed = () => Array.from(vm.runInContext("selectedCardKeys", f.context));
+    return { ...f, card, press, putBack, armed };
+}
+
+test("a card put back in the hand leaves the raised cards as the ones Play sends", () => {
+    for (const [mode, type] of [["button", "mouse"], ["both", "mouse"], ["both", "touch"], ["flick", "mouse"], ["flick", "touch"]]) {
+        const label = `${mode}, ${type}`;
+        const f = heldHandFixture({ mode, type });
+        assert.deepEqual(f.selected(), ["1:4", "2:4"], label);
+        f.putBack("1:13");
+        assert.deepEqual(f.selected(), ["1:4", "2:4"], label);
+        assert.deepEqual(f.armed(), f.selected(), label);
+        f.playButton.onclick();
+        assert.deepEqual(f.plays, [["1:4", "2:4"]], label);
+    }
+    const slipped = heldHandFixture();
+    slipped.putBack("1:13", [[109, 503]]);
+    slipped.playButton.onclick();
+    assert.deepEqual(slipped.plays, [["1:4", "2:4"]], "A click that slips a few pixels is no choice either");
+});
+
+test("a pair put back in the hand does not replace the pair chosen by tapping", () => {
+    const f = heldHandFixture({ hand: [[1, 4], [1, 12], [2, 12], [1, 13], [2, 13]], top: [[1, 5], [2, 5]] });
+    f.card("1:13").onclick();
+    f.putBack("1:12");
+    assert.deepEqual(f.selected(), ["1:13", "2:13"]);
+    f.playButton.onclick();
+    assert.deepEqual(f.plays, [["1:13", "2:13"]]);
+});
+
+test("tapping a card that was just put back selects it", () => {
+    const f = heldHandFixture({ mode: "flick", type: "touch" });
+    f.putBack("1:13");
+    f.card("1:13").onclick();
+    assert.deepEqual(f.selected(), ["1:13"]);
+    assert.deepEqual(f.armed(), ["1:13"]);
+});
+
+test("Play and Enter ignore a card that is only held down", () => {
+    const f = heldHandFixture({ mode: "both", type: "touch" });
+    f.press("1:13");
+    f.playButton.onpointerdown?.();
+    f.playButton.onclick();
+    assert.deepEqual(f.plays, [["1:4", "2:4"]], "A thumb resting on the king does not make Play send it");
+
+    const keyboard = heldHandFixture({ mode: "both", type: "touch" });
+    keyboard.press("1:13");
+    keyboard.card("1:4").onkeydown({ key: "Enter", preventDefault() {} });
+    assert.deepEqual(keyboard.plays, [["1:4", "2:4"]]);
+
+});
