@@ -674,6 +674,7 @@ GameLayout.extend(class {
                 !game.canPlayPile(player, selectedPile);
         };
         updatePlayButtonDisabled();
+        playButton.updateDisabled = updatePlayButtonDisabled;
         playButton.onclick = () => playSelectedCards();
         var selectCardsForSwipe = function (card) {
             if (!playableStrengths.has(card.strengthRank)) { return false; }

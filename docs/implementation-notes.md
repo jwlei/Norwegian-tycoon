@@ -110,7 +110,7 @@ Production foil treatments now use the approved per-foil opacity, saturation, bl
 
 Production uses the full CSS foil with idle animation on by default. Idle foil animates only a translated plain glare layer inset by its travel distance, avoiding per-frame gradient recalculation; table cards, hand cards and flights share the same phase. Dragged cards ease their foil pattern in JavaScript rather than restarting CSS transitions each frame. Foil stays visible while scrolling, and pointer, drag and flight reflections remain.
 
-The Messages setting is off by default and controls board messages, not the game log. Its switch is on when messages are enabled; message timing settings appear only while enabled. Existing saved visibility preferences are preserved.
+The Messages setting is off by default and controls board messages, not the game log. Its switch is on when messages are enabled; message timing settings appear only while enabled. Errors and notices the player must see (a failed save, a refused lobby action, waiting for a seat) always show in their own box under the top buttons, and every board message is written for screen readers, whatever the setting. Existing saved visibility preferences are preserved.
 
 Open [the foil transparency preview](../sandbox/foil-opacity-preview.html) to compare unfoiled designs and original untuned foils with 10-90% less opacity. It scales both the printed SVG foil and reflective CSS layers, offers saturation, blend-mode, static-foil, neutral-reflection, card-design and active-intensity controls, and does not alter production foil settings. Reduced-opacity examples use the selected treatment; unfoiled/untuned references remain unchanged.
 

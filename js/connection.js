@@ -194,6 +194,7 @@
             } else {
                 document.getElementById("passButton").disabled = false;
             }
+            document.getElementById("playButton").updateDisabled?.();
             scheduleBotLoop();
             tryAutoPass(currentGame, player);
         }
@@ -216,9 +217,21 @@
         var playerNameCookie = "norwegian_tycoon_player_name";
         document.addEventListener("lobby-player-error", function (event) {
             if (event.detail.game == currentGame) {
-                showGameToast(event.detail.message, currentGame);
+                showNotice(event.detail.message, currentGame);
             }
         });
+        // Both sit outside #gameShell, whose parts are hidden or inert in the lobby, the results and behind dialogs.
+        [["boardAnnouncer", "visually-hidden", "status"], ["noticeToast", "notice-toast", "alert"]].forEach(([id, className, role]) => {
+            var region = document.createElement("div");
+            region.id = id;
+            region.className = className;
+            region.setAttribute("role", role);
+            region.setAttribute("data-i18n-skip", "");
+            document.body.appendChild(region);
+        });
+        // boardAnnouncer reads out the board messages, so the visible toast must not do it too.
+        document.getElementById("GameToast").removeAttribute("role");
+        document.getElementById("GameToast").setAttribute("aria-live", "off");
 
         function readLastUsedPlayerName() {
             var name = getCookie(playerNameCookie);
@@ -336,18 +349,8 @@
 
         var spectatorJoinPending = false;
         var waitingSpectatorRef = null;
-        var spectatorJoinToastTimer = null;
         function showSpectatorJoinToast() {
-            if (gameToastsHidden()) { return; }
-            var toast = document.getElementById("spectatorJoinToast");
-            if (spectatorJoinToastTimer != null) { clearTimeout(spectatorJoinToastTimer); }
-            toast.replaceChildren();
-            appendColoredGameMessage(toast, localizedMessage("Du blir med i et spill som pågår. Du venter på plass til neste runde."), [], true);
-            toast.classList.add("is-visible");
-            spectatorJoinToastTimer = setTimeout(function () {
-                toast.classList.remove("is-visible");
-                spectatorJoinToastTimer = null;
-            }, 3000);
+            showNotice("Du blir med i et spill som pågår. Du venter på plass til neste runde.");
         }
         async function clearWaitingSpectator() {
             var ref = waitingSpectatorRef;
@@ -372,7 +375,7 @@
                 console.error("Kunne ikke registrere ventende tilskuer.", error);
                 if (waitingSpectatorRef == ref) {
                     await clearWaitingSpectator();
-                    showGameToast("Kunne ikke registrere deg som ventende spiller.", game);
+                    showNotice("Kunne ikke registrere deg som ventende spiller.", game);
                 }
             }
         }
@@ -399,7 +402,7 @@
             } else {
                 pendingSpectatorJoinName = null;
                 clearWaitingSpectator();
-                showGameToast(result.text, game);
+                showNotice(result.text, game);
             }
         }
 
@@ -591,11 +594,11 @@
         function startRoundInCurrentGame() {
             if (currentGame == null || (currentGame.status != "O" && currentGame.status != "F")) { return; }
             if (!isLobbyHost(currentGame)) {
-                showGameToast("Bare verten kan starte spillet.", currentGame);
+                showNotice("Bare verten kan starte spillet.", currentGame);
                 return;
             }
             if (currentGame.status == "O" && !currentGame.allHumansReady()) {
-                showGameToast("Alle menneskespillere må være klare.", currentGame);
+                showNotice("Alle menneskespillere må være klare.", currentGame);
                 return;
             }
             if (currentGame.status == "O" && currentGame.players.length < 2) { return; }
@@ -667,11 +670,7 @@
             }
             disconnectGameListener();
             clearWaitingSpectator();
-            if (spectatorJoinToastTimer != null) {
-                clearTimeout(spectatorJoinToastTimer);
-                spectatorJoinToastTimer = null;
-            }
-            document.getElementById("spectatorJoinToast").classList.remove("is-visible");
+            document.getElementById("noticeToast").classList.remove("is-visible");
             clearExchangeSummary();
             if (turnPauseRefreshTimer != null) {
                 clearTimeout(turnPauseRefreshTimer);
@@ -732,11 +731,6 @@
             document.getElementById("gameToastRegion").hidden = hidden;
             if (hidden) {
                 hideGameToast();
-                if (spectatorJoinToastTimer != null) {
-                    clearTimeout(spectatorJoinToastTimer);
-                    spectatorJoinToastTimer = null;
-                }
-                document.getElementById("spectatorJoinToast").classList.remove("is-visible");
             }
         }
 
@@ -961,6 +955,20 @@
             }
         }
 
+        // Errors and notices the player must see, wherever they are and whatever the Messages setting is.
+        var noticeTimer = null;
+        function showNotice(message, game = null) {
+            if (game != null) {
+                ensureGameLog(game);
+                recordGameLogEntry(message, game.players.filter(player => player.name), false);
+            }
+            var toast = document.getElementById("noticeToast");
+            toast.textContent = localizedMessage(message);
+            toast.classList.add("is-visible");
+            clearTimeout(noticeTimer);
+            noticeTimer = setTimeout(() => toast.classList.remove("is-visible"), 5000);
+        }
+
         function showGameToast(message, game, duration = game.fastForward === true ? 1000 : GAME_SPEED_MS[currentGameSpeed()], pauseId = null, endsTrick = false, includeInLog = true, extraLines = []) {
             if (game.status == "F") { hideGameToast(); return; }
             ensureGameLog(game);
@@ -995,6 +1003,13 @@
                 extraLines.forEach(line => recordGameLogEntry(line, players));
             }
             if (endsTrick) { gameLogNeedsTrickHeader = true; }
+            // The toast only has room for two lines, so extras share the second one.
+            var toastText = localizedMessage(message);
+            if (extraLines.length > 0) { toastText += "\n" + extraLines.map(localizedMessage).join(" · "); }
+            // An open log is a live region itself and has just read out the entry.
+            if (!includeInLog || !document.getElementById("dialogGameLog").classList.contains("dialog-container--visible")) {
+                document.getElementById("boardAnnouncer").textContent = toastText;
+            }
             if (gameToastsHidden() || game.status == "F") {
                 hideGameToast();
                 return;
@@ -1008,9 +1023,6 @@
                     : "linear-gradient(90deg, var(--success-fill), var(--success), var(--warning))"
             );
             activeToastPauseId = pauseId;
-            // The toast only has room for two lines, so extras share the second one.
-            var toastText = localizedMessage(message);
-            if (extraLines.length > 0) { toastText += "\n" + extraLines.map(localizedMessage).join(" · "); }
             appendColoredGameMessage(toast, toastText, players, true);
             toast.classList.add("is-visible");
             animateToastEntry(toast);
@@ -1021,7 +1033,7 @@
             gameToastTimer = setTimeout(() => hideGameToast(false, true), duration);
         }
 
-        function recordGameLogEntry(message, players) {
+        function recordGameLogEntry(message, players, belongsToTrick = true) {
             var logEntry = {
                 message: message,
                 players: players.map(player => ({
@@ -1031,7 +1043,7 @@
             };
             var logIsOpen = document.getElementById("dialogGameLog")
                 .classList.contains("dialog-container--visible");
-            if (gameLogNeedsTrickHeader) {
+            if (gameLogNeedsTrickHeader && belongsToTrick) {
                 var trickEntry = { trick: ++gameLogTrickCount };
                 gameLogEntries.push(trickEntry);
                 if (logIsOpen) { appendGameLogEntry(trickEntry); }
@@ -1128,7 +1140,7 @@
                 record, gate.id, getPlayerKey(), player.name), undefined, false).catch(error => {
                 receivedReadinessRetryAt = GamePresence.now() + 1000;
                 console.error("Kunne ikke lagre klar-status etter kortbytte.", error);
-                showGameToast("Kunne ikke lagre klar-status. Prøver igjen.", game);
+                showNotice("Kunne ikke lagre klar-status. Prøver igjen.", game);
             }).finally(() => { receivedReadinessInFlight = null; });
         }
         function syncExchangeSummary(game) {
@@ -1230,7 +1242,7 @@
                 return;
             }
             if (phase == "failed" || phase == "rejected") {
-                showGameToast("Kunne ikke lagre handlingen. Henter spillet på nytt.", game);
+                showNotice("Kunne ikke lagre handlingen. Henter spillet på nytt.", game);
                 game.connectionOnline = false;
                 GameLayout.clearCardFlights();
                 refreshConnectionView();
@@ -1240,7 +1252,7 @@
                     currentGameListener(snapshot);
                 }).catch(error => {
                     console.error("Kunne ikke hente spillet etter lagringsfeil.", error);
-                    showGameToast("Kunne ikke hente spillet. Koble til på nytt.", game);
+                    showNotice("Kunne ikke hente spillet. Koble til på nytt.", game);
                 });
                 return;
             }
@@ -1479,7 +1491,7 @@
                 return Object.assign({}, current, { readyAt: now, until: now });
             }, undefined, false).catch(error => {
                 console.error("Kunne ikke melde at kortanimasjonen er ferdig.", error);
-                showGameToast("Kunne ikke oppdatere turen. Prøver igjen.", game);
+                showNotice("Kunne ikke oppdatere turen. Prøver igjen.", game);
             }).finally(() => { readinessInFlight = null; });
         }
 
@@ -1989,8 +2001,10 @@
                 game: connectingGame,
                 playerName: () => currentPlayerName,
                 refresh: refreshConnectionView,
-                notify: message => {
-                    if (currentGame == connectingGame) { showGameToast(message, connectingGame); }
+                notify: (message, isBoardMessage = false) => {
+                    if (currentGame != connectingGame) { return; }
+                    if (isBoardMessage) { showGameToast(message, connectingGame); }
+                    else { showNotice(message, connectingGame); }
                 },
                 remember: player => {
                     if (currentGame == connectingGame) {
@@ -2158,7 +2172,7 @@
                 console.error("Kunne ikke koble til spillet.", error);
                 connectingGame.connectionOnline = false;
                 refreshConnectionView();
-                showGameToast("Kunne ikke koble til spillet. Prøv igjen.", connectingGame);
+                showNotice("Kunne ikke koble til spillet. Prøv igjen.", connectingGame);
             });
         }
 
@@ -2567,7 +2581,7 @@
             game.setPlayerCardAppearance(style, foil).catch(error => {
                 game.cardStyleSyncFailed = attempt;
                 console.error("Kunne ikke lagre kortutseendet.", error);
-                if (currentGame == game) { showGameToast(error.message, game); }
+                if (currentGame == game) { showNotice(error.message, game); }
             }).finally(() => {
                 game.cardStyleSyncPending = false;
                 if (currentGame == game && game.cardStyleSyncFailed != attempt) {
@@ -3212,7 +3226,7 @@
                 var result = await botGame.addPlayer(new PresidentPlayer(name, key));
                 if (currentGame != botGame) { return; }
                 if (!result.player) {
-                    showGameToast(result.text, currentGame);
+                    showNotice(result.text, currentGame);
                 }
             }
         })

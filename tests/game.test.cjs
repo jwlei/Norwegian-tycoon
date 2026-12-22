@@ -76,7 +76,7 @@ test("toast visibility limit is independent of animation speed and keeps at most
     };
     const region = { dataset: { animationSpeed: "normal" }, appendChild() {}, querySelectorAll: () => [] };
     const context = vm.createContext({
-        currentGame: null, pendingResultsSnapshot: null, spectatorJoinToastTimer: null,
+        currentGame: null, pendingResultsSnapshot: null,
         getCookie: key => key == "HideGameToasts" ? String(hideToasts) :
             key == "MaxVisibleMessages" ? maxVisible : animationSpeed,
         getComputedStyle: () => ({ transform: "matrix(1, 0, 0, 1, 0, 23)" }),
@@ -295,18 +295,14 @@ test("messages default off and reveal their grouped settings and timer control o
     const region = { hidden: false };
     const timerToggle = {};
     const settings = { enabled: false, classList: { toggle(name, enabled) { settings.enabled = enabled; } } };
-    const spectator = { classList: { remove(name) { this.removed = name; } } };
     let clears = 0;
     const context = vm.createContext({
         getCookie: key => saved.get(key) || "",
         setCookie: (key, value, days) => { assert.equal(days, 1000); saved.set(key, value); },
         hideGameToast: () => { clears++; },
-        spectatorJoinToastTimer: 10,
-        clearTimeout: id => { assert.equal(id, 10); },
         document: {
             getElementById: id => id == "hideToastsToggleButton" ? button :
-                id == "messageSettings" ? settings : id == "messageTimerBarToggleButton" ? timerToggle :
-                id == "spectatorJoinToast" ? spectator : region,
+                id == "messageSettings" ? settings : id == "messageTimerBarToggleButton" ? timerToggle : region,
             querySelector: selector => { assert.equal(selector, ".setting-speed"); return speed; }
         }
     });
@@ -321,8 +317,6 @@ test("messages default off and reveal their grouped settings and timer control o
     assert.equal(timerToggle.disabled, true);
     assert.equal(settings.enabled, false);
     assert.equal(clears, 1);
-    assert.equal(context.spectatorJoinToastTimer, null);
-    assert.equal(spectator.classList.removed, "is-visible");
     saved.set("gameSpeed", "slow");
     button.click();
     assert.equal(saved.get("HideGameToasts"), "false");
@@ -425,7 +419,7 @@ function exchangeSummaryFixture(speed = "fast") {
             setTimeout: (callback, delay) => { timers.push({ callback, delay }); return timers.length; },
             clearTimeout: id => { timers[id - 1].cleared = true; },
             console: { error: (...args) => errors.push(args) },
-            showGameToast: text => errors.push(text)
+            showNotice: text => errors.push(text)
         });
         vm.runInContext("GameLayout.createOwnedCardPreview = function " + GameLayout.createOwnedCardPreview.toString(), context);
         vm.runInContext(source.slice(start, end), context);
@@ -4075,7 +4069,7 @@ test("waiting spectators register once, arm disconnect cleanup first and remove 
     } } };
     const context = vm.createContext({
         currentGame: game, getPlayerKey: () => "viewer-key", console,
-        showGameToast: () => assert.fail("unexpected presence error")
+        showNotice: () => assert.fail("unexpected presence error")
     });
     vm.runInContext(source.slice(start, end), context);
     await context.registerWaitingSpectator(game);
@@ -4104,43 +4098,6 @@ test("a spectator who leaves during registration is never added after leaving", 
     armDisconnect();
     await registering;
     assert.equal(writes, 0);
-});
-
-test("spectator join notices use the toast area with two lines for exactly three seconds", () => {
-    const source = fs.readFileSync(path.join(__dirname, "..", "js", "connection.js"), "utf8");
-    const toast = {
-        style: {}, classList: { add() {}, remove() { toast.closed = true; } },
-        replaceChildren() {}
-    };
-    let callback;
-    let duration;
-    let hidden = false;
-    const context = vm.createContext({
-        gameToastsHidden: () => hidden,
-        spectatorJoinToastTimer: null, localizedMessage: text => text,
-        appendColoredGameMessage: (element, text, players, separateNotices) => {
-            element.textContent = text;
-            assert.equal(separateNotices, true);
-        },
-        document: { getElementById: id => id == "spectatorJoinToast" ? toast :
-            { offsetTop: 116, offsetParent: null } },
-        setTimeout: (fn, delay) => { callback = fn; duration = delay; return 1; }
-    });
-    const start = source.indexOf("        function showSpectatorJoinToast()");
-    const end = source.indexOf("        async function clearWaitingSpectator()", start);
-    vm.runInContext(source.slice(start, end), context);
-    context.showSpectatorJoinToast();
-    assert.equal(toast.style.top, undefined);
-    assert.equal(toast.textContent, "Du blir med i et spill som pågår. Du venter på plass til neste runde.");
-    const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
-    assert.match(html, /id="playerActions"[\s\S]*?id="spectatorJoinToast"[\s\S]*?id="playerHand"/);
-    assert.equal(duration, 3000);
-    callback();
-    assert.equal(toast.closed, true);
-    hidden = true;
-    duration = null;
-    context.showSpectatorJoinToast();
-    assert.equal(duration, null, "Hidden spectator notices must not schedule a toast");
 });
 
 test("every card renders in each style with distinct artwork", () => {

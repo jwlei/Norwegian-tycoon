@@ -340,7 +340,7 @@ class GamePresence {
         (record.connectionNotices || []).forEach(notice => {
             if (!this.seen.has(notice.id)) {
                 this.seen.add(notice.id);
-                this.notify(notice.message);
+                this.notify(notice.message, true);
             }
         });
         if (this.online) { this.register(); }

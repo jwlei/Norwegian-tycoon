@@ -55,7 +55,7 @@
     <link rel="stylesheet" href="css/common.css?rev=ab06da32">
     <link rel="stylesheet" href="css/game.css?rev=6a126a50">
     <link rel="stylesheet" href="css/mobile.css?rev=6217c4bf">
-    <link rel="stylesheet" href="css/theme.css?rev=84a63a29">
+    <link rel="stylesheet" href="css/theme.css?rev=6b59fb7f">
     <link rel="stylesheet" href="css/color-themes.css?rev=be696cdb">
     <link rel="stylesheet" href="css/ui-refresh.css?rev=2182a750">
     <link rel="stylesheet" href="css/foil.css?rev=5aa8c97d">
@@ -460,9 +460,9 @@
             <div class="dialog-title">Bli med på spill</div>
             <div class="dialogBody">
                 <div><label for="dialogJoinGameId">Skriv inn spillnummeret, eller åpne invitasjonslenken du har fått:</label></div>
-                <div><input class="autofocus" type="number" id="dialogJoinGameId" maxlength="6" oninput="this.value=this.value.replace(/[^0-9]/g, ''); document.getElementById( 'joinGameError').innerHTML='';" min="1" max="999999" step="1" required
+                <div><input class="autofocus" type="number" id="dialogJoinGameId" aria-describedby="joinGameError" maxlength="6" oninput="this.value=this.value.replace(/[^0-9]/g, ''); document.getElementById( 'joinGameError').innerHTML='';" min="1" max="999999" step="1" required
                     /></div>
-                <div id="joinGameError" style="color: red;"></div>
+                <div id="joinGameError" role="alert" style="color: red;"></div>
             </div>
             <div class="dialog-footer">
                 <button type="button" onclick="showDialog('JoinGame',false);">Avbryt</button>
@@ -483,7 +483,7 @@
             <div class="dialog-title">Hva vil du hete?</div>
             <div class="dialogBody">
                 <div><label for="dialogPlayerNameTxt">Skriv inn navnet ditt, maks 24 tegn</label></div>
-                <div><input class="autofocus" type="text" id="dialogPlayerNameTxt" maxlength="60" placeholder="Spiller" /></div>
+                <div><input class="autofocus" type="text" id="dialogPlayerNameTxt" aria-describedby="playerNameError" maxlength="60" placeholder="Spiller" /></div>
                 <small id="playerDefaultNameHint">Lar du feltet stå tomt, heter du Spiller.</small>
                 <div class="player-pin-row">
                 <button type="button" id="playerUsePin" class="setting-row" aria-pressed="false" aria-controls="playerPinFields">
@@ -495,7 +495,7 @@
                 </div>
                 </div>
                 <small id="playerPinHint">Ikke gjenbruk en viktig PIN fra andre steder, dette er enkel spillgjenoppretting.<br>Uten PIN lagres profilen på denne enheten. Flere spillere kan bruke samme navn.<br>Bruk navn og PIN for å hente profilen på en annen enhet.</small>
-                <div id="playerNameError" style="color: red;"></div>
+                <div id="playerNameError" role="alert" style="color: red;"></div>
             </div>
             <div class="dialog-footer">
                 <button type="button" id="dialogPlayerNameCancel">Avbryt</button>
@@ -899,16 +899,16 @@
     <script src="js/shared.js?rev=edac91b9"></script>
     <script src="js/identity.js?rev=1d5df15b"></script>
     <script src="js/bot.js?rev=79b906c6"></script>
-    <script src="js/presence.js?rev=a769c390"></script>
+    <script src="js/presence.js?rev=86cc0d83"></script>
     <script src="js/game.js?rev=cd40594e"></script>
     <script src="js/layout.js?rev=cc477b8e"></script>
     <script src="js/layout-animations.js?rev=0a158790"></script>
     <script src="js/layout-table.js?rev=4aeb64f2"></script>
-    <script src="js/layout-hand.js?rev=38853682"></script>
+    <script src="js/layout-hand.js?rev=c58de977"></script>
     <script src="js/engine.js?rev=aa9a877d"></script>
     <script src="js/bot-turn.js?rev=8a5ffc1d"></script>
     <script src="js/emotes.js?rev=b89ea81a"></script>
-    <script src="js/connection.js?rev=443014bb"></script>
+    <script src="js/connection.js?rev=ccc1e989"></script>
     <script src="js/custom-rules.js?rev=0bf354e2"></script>
     <script src="js/leaderboard.js?rev=98194434"></script>
     <script src="js/i18n.js?rev=6df72807"></script>
