@@ -4737,3 +4737,79 @@ body[data-message-timer-bar="off"] .game-toast::after {
     mask-image: linear-gradient(#000 50%, transparent);
     pointer-events: none;
 }
+
+/* A phone held sideways during a round. The seats used to get a 36px row of their own, where the
+   name, the card count and the turn pill were stacked and squashed to slivers, and the last seat
+   sat under the top-right buttons. They now share the top row with those buttons, and the action
+   row is a single line, so the table gets the height (58px became 130px on a 568x320 screen). */
+@media (orientation: landscape) and (max-height: 500px) {
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) {
+        grid-template-rows: 52px 0 minmax(58px, 1fr) 48px calc(var(--shell-hand-card-height) + 32px);
+    }
+
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) > #playerList {
+        grid-row: 1 / 2;
+        /* Above the empty menu row, below the fixed buttons (z-index 32). */
+        z-index: 31;
+        /* Room for the settings button on the left and the three buttons on the right. */
+        padding: 4px calc(env(safe-area-inset-right) + 164px) 2px calc(env(safe-area-inset-left) + 60px);
+        pointer-events: none;
+    }
+
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) > #playerList .player-summary,
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) > #playerList .opponent-list > .player-summary {
+        display: grid;
+        grid-template-columns: minmax(0, auto) auto;
+        grid-auto-rows: min-content;
+        justify-content: center;
+        align-content: center;
+        align-items: center;
+        gap: 2px 4px;
+        min-height: 0;
+        padding: 2px 4px;
+        pointer-events: auto;
+    }
+
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) > #playerList .player-summary__name {
+        grid-column: 1 / -1;
+        justify-self: center;
+    }
+
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) > #playerList .player-summary__details {
+        width: auto;
+    }
+
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) > #playerList .player-summary__turn {
+        min-height: 0;
+        padding: 2px 5px;
+        font-size: 0.6rem;
+    }
+
+    /* An empty pill would still take a column and push the card count off centre. */
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) > #playerList .player-summary__turn[aria-hidden="true"] {
+        display: none;
+    }
+
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) > #playerActions {
+        flex-wrap: nowrap;
+        padding: 4px 232px;
+    }
+
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) > #playerActions > button {
+        min-width: 0;
+        flex: 0 1 180px;
+    }
+}
+
+/* Narrower than the toggles' labels allow beside the buttons: the switches keep their icons,
+   titles and screen-reader names, and the labels return on wider or upright screens. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 779px) {
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) > #playerActions {
+        padding: 4px 96px;
+    }
+
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) #suggestionControls > button > span:not([aria-hidden]),
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) #emoteButton > span {
+        display: none;
+    }
+}

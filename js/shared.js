@@ -41,10 +41,23 @@ function showDialog(dialogName, isVisible) {
     }
 };
 
+// Escape and a tap outside the window dismiss a dialog the way its own button does. A dialog names
+// that button in data-dismiss, so whatever the button cleans up or reopens also happens here.
+function dismissDialog(dialog) {
+    var button = dialog.dataset.dismiss ? document.getElementById(dialog.dataset.dismiss) : null;
+    if (button) {
+        button.click();
+    } else {
+        showDialog(dialog.id.replace(/^dialog/, ""), false);
+    }
+}
+
 document.querySelectorAll(".dialog-container").forEach(dialog => {
     dialog.addEventListener("click", event => {
-        if (event.target === dialog && dialog.classList.contains("dialog-container--visible")) {
-            showDialog(dialog.id.replace(/^dialog/, ""), false);
+        // data-backdrop="keep": a stray tap outside must not throw away what was entered.
+        if (event.target === dialog && dialog.classList.contains("dialog-container--visible") &&
+            dialog.dataset.backdrop != "keep") {
+            dismissDialog(dialog);
         }
     });
 });
@@ -54,7 +67,7 @@ document.addEventListener("keydown", event => {
     if (!dialog) { return; }
     if (event.key == "Escape") {
         event.preventDefault();
-        showDialog(dialog.id.replace(/^dialog/, ""), false);
+        dismissDialog(dialog);
         return;
     }
     if (event.key == "Tab") {
@@ -77,6 +90,53 @@ document.addEventListener("keydown", event => {
         }
     }
 });
+
+// The browser's and Android's Back button. Without this, Back left the page in the middle of a
+// game. While a dialog is open or a game is on screen, one extra history entry absorbs the press:
+// Back then closes the dialog, or does what the home button does (which asks first during a round).
+var backGuard = {
+    armed: false,
+    dropping: false,
+    needed() {
+        var shell = document.getElementById("gameShell");
+        return document.querySelector(".dialog-container--visible") != null ||
+            (shell != null && shell.classList.contains("game-active"));
+    },
+    sync() {
+        if (this.needed() && !this.armed) {
+            this.armed = true;
+            history.pushState({ backGuard: true }, "");
+        } else if (!this.needed() && this.armed && !this.dropping) {
+            // Nothing left to protect: remove the entry so Back leaves the page on the first press.
+            this.dropping = true;
+            history.back();
+        }
+    }
+};
+
+window.addEventListener("popstate", () => {
+    var removedByGuard = backGuard.dropping;
+    backGuard.armed = false;
+    backGuard.dropping = false;
+    if (!removedByGuard) {
+        var dialog = document.querySelector(".dialog-container--visible");
+        var shell = document.getElementById("gameShell");
+        if (dialog) {
+            dismissDialog(dialog);
+        } else if (shell != null && shell.classList.contains("game-active")) {
+            document.getElementById("homeButton").click();
+        }
+    }
+    backGuard.sync();
+});
+
+if (typeof MutationObserver == "function" && window.history && typeof history.pushState == "function") {
+    var backGuardObserver = new MutationObserver(() => backGuard.sync());
+    backGuardObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    if (document.getElementById("gameShell")) {
+        backGuardObserver.observe(document.getElementById("gameShell"), { attributes: true, attributeFilter: ["class"] });
+    }
+}
 
 var savedCookieValues = Object.create(null);
 

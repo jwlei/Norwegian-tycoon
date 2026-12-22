@@ -274,7 +274,10 @@ class Game {
                     player.gaveUp = true;
                 }
                 this.finishPlayer(player, false);
-                if (player.turn == 1) {
+                // With one player left there is nobody to play against, so the round ends
+                // even when the leaver was not the one on turn.
+                var stillPlaying = this.players.filter(candidate => candidate.placement == 0).length;
+                if (player.turn == 1 || (stillPlaying <= 1 && this.turn != null && this.turn >= 0)) {
                     this.advanceTurn();
                 } else {
                     this.save();

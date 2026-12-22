@@ -567,12 +567,22 @@
             }
         }
 
-        function startNewGame(isPublic = false) {
-            currentGame = new PresidentGame(null, isPublic === true);
+        function startNewGame(isPublic = false, attempt = 0) {
+            var game = new PresidentGame(null, isPublic === true);
+            currentGame = game;
             currentPlayerName = null;
             pendingNewGameName = true;
             resetGameLog(currentGame);
             connectAndPromptForPlayerName();
+            // Room numbers are random. If this one belongs to a game in progress, the room was not
+            // created and the listener is showing someone else's game: step out and draw again.
+            Promise.resolve(game.creation).then(result => {
+                if (!result || result.committed !== false || currentGame != game) { return; }
+                showDialog("PlayerName", false);
+                leaveCurrentGame();
+                if (attempt < 3) { startNewGame(isPublic, attempt + 1); }
+                else { showPublicLobbyError("Kunne ikke opprette spillet. Prøv igjen."); }
+            }, () => { });
         }
 
         function startRoundInCurrentGame() {
@@ -642,6 +652,16 @@
 
         function leaveCurrentGame() {
             var game = currentGame;
+            // The leave is sent while the game is still listened to: a transaction on a path nobody
+            // listens to starts from an empty cache and would have nothing to leave.
+            if (game != null && currentPlayerName != null) {
+                var player = game.getPlayer(currentPlayerName);
+                try {
+                    if (player != null) { game.leavePlayer(player); }
+                } catch (error) {
+                    console.error("Kunne ikke forlate spillet.", error);
+                }
+            }
             disconnectGameListener();
             clearWaitingSpectator();
             if (spectatorJoinToastTimer != null) {
@@ -671,12 +691,6 @@
             clearShuffleAnimation();
             lastShownTurnPauseId = null;
             clearingPauseId = null;
-            if (game != null && currentPlayerName != null) {
-                var player = game.getPlayer(currentPlayerName);
-                if (player != null) {
-                    game.leavePlayer(player);
-                }
-            }
             currentGame = null;
             forgetActiveGame();
             currentPlayerName = null;
@@ -1446,7 +1460,7 @@
             }
             var vote = game.roundStartVote;
             if (vote == null) { return; }
-            if (isLobbyHost(game) && vote.result == null) {
+            if (game.canRunVotes() && vote.result == null) {
                 game.resolveNeutralRoundVote();
                 if (game.roundStartVote == null || game.roundStartVote.id != vote.id) { return; }
             }
@@ -1499,7 +1513,7 @@
             }
             var vote = game.gameEndVote;
             if (vote == null) { return; }
-            if (isLobbyHost(game) && vote.result == null) {
+            if (game.canRunVotes() && vote.result == null) {
                 game.resolveGameEndVote();
                 if (game.gameEndVote == null || game.gameEndVote.id != vote.id) { return; }
             }
@@ -1666,13 +1680,20 @@
             var game = null;
             var setupListener = null;
             try {
-                game = new PresidentGame(null, true, CustomRulesUI.quickPlayRules());
-                // Keep Firebase's room cache alive until connectGame attaches its listener.
-                var setupReady = new Promise((resolve, reject) => {
-                    setupListener = resolve;
-                    game.databaseRef.on("value", setupListener, reject);
-                });
-                await Promise.all([game.creation, setupReady]);
+                for (var attempt = 0; ; attempt++) {
+                    game = new PresidentGame(null, true, CustomRulesUI.quickPlayRules());
+                    // Keep Firebase's room cache alive until connectGame attaches its listener.
+                    var setupReady = new Promise((resolve, reject) => {
+                        setupListener = resolve;
+                        game.databaseRef.on("value", setupListener, reject);
+                    });
+                    var [created] = await Promise.all([game.creation, setupReady]);
+                    // The random room number belongs to a game in progress: draw another one.
+                    if (!created || created.committed !== false) { break; }
+                    game.databaseRef.off("value", setupListener);
+                    setupListener = null;
+                    if (attempt >= 3) { throw new Error("Fant ikke et ledig spill-nummer."); }
+                }
                 var name = readLastUsedPlayerName() || localizedMessage("Spiller");
                 var human = new PresidentPlayer(name, getPlayerKey());
                 human.ready = true;
@@ -2066,6 +2087,7 @@
                     receiveSkippedTrades(connectingGame, snapshotRecord.skippedTrades || []);
                     tryJoinWaitingSpectator(connectingGame);
                     updateFastForwardButton();
+                    finishDepartedPlayers(connectingGame);
                     scheduleBotLoop();
                     tryAutoPass(connectingGame, connectingGame.getPlayer(currentPlayerName));
                 } else {
@@ -2828,6 +2850,17 @@
             }
             return previous.until;
         }
+        // A leave written straight to the stored game only marks the seat. The client that drives
+        // the bots also plays the departure out: last place, and the turn moves on.
+        function finishDepartedPlayers(game) {
+            if (game.status != "S" || game.localWritePending ||
+                !GamePresence.canDrive(game, connection ? connection.now() : Date.now())) { return; }
+            if (game.finishDepartedPlayers()) {
+                refreshAfterTurnPause(game);
+                handleTurnPause(game);
+            }
+        }
+
         function scheduleBotLoop() {
             var fastForward = !!currentGame && currentGame.fastForward === true &&
                 (GamePresence.onlyBotsRemain(currentGame) || currentGame.turnPause?.pendingGameEnd === true);

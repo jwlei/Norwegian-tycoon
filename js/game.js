@@ -499,7 +499,24 @@ function clearAnimationStartsAt(pause) {
     return pause.until - discardAnimationMs(count);
 }
 
-function showInvalidCardWarning(game) {
+// A refused card answers at once: it shakes, and the line saying what must be beaten flashes.
+// Before this, the first two taps did nothing visible and only the third opened the explanation.
+function nudgeInvalidCard(cardElement) {
+    if (typeof window == "undefined" || typeof document == "undefined" ||
+        (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) { return; }
+    if (cardElement && typeof cardElement.animate == "function") {
+        cardElement.animate({ translate: ["0 0", "-6px 0", "5px 0", "-3px 0", "0 0"] },
+            { duration: 280, easing: "ease-out" });
+    }
+    var summary = typeof document.querySelector == "function"
+        ? document.querySelector(".table-pile-summary--required") : null;
+    if (summary && typeof summary.animate == "function") {
+        summary.animate({ scale: [1, 1.08, 1] }, { duration: 320, easing: "ease-out" });
+    }
+}
+
+function showInvalidCardWarning(game, cardElement = null) {
+    nudgeInvalidCard(cardElement);
     var roundKey = `${game.id}:${game.round}`;
     if (invalidCardAttemptRound != roundKey) {
         invalidCardAttemptRound = roundKey;

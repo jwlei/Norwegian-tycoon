@@ -225,6 +225,18 @@ class PresidentPlayer extends Player {
     }
 }
 
+// The round markers in a stats record exist so that a round reported twice, by a retry or by two
+// clients, is counted once. Only recent rounds can be reported again, so older markers are dropped
+// and the record stops growing with every round played. A round key ends in its start time.
+const STATS_ROUND_MARKERS = 30;
+function recentRoundMarkers(markers, keep) {
+    var startedAt = key => Number(String(key).split(":")[2]) || 0;
+    var keys = Object.keys(markers).sort((a, b) => startedAt(b) - startedAt(a));
+    return Object.fromEntries(keys
+        .filter((key, index) => index < STATS_ROUND_MARKERS || keep.includes(key))
+        .map(key => [key, markers[key]]));
+}
+
 function newSaveRevision() {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -290,7 +302,10 @@ class PresidentGame extends Game {
     }
     startGame() {
         this.assertSessionActive();
-        if (!isLobbyHost(this)) { throw ("Bare verten kan starte spillet."); }
+        // A round that a vote decided on is started by whoever ran the vote; see canRunVotes.
+        if (!isLobbyHost(this) && !(this.endGameVoteResolvedForStart === true && this.canRunVotes())) {
+            throw ("Bare verten kan starte spillet.");
+        }
         if (this.status == "O" && (this.players.length < 2 || !this.allHumansReady())) {
             throw ("Alle menneskespillere må være klare.");
         }
@@ -299,9 +314,11 @@ class PresidentGame extends Game {
             throw ("Sluttavstemningen må være ferdig før neste runde starter.");
         }
         this.endGameVoteResolvedForStart = false;
+        if (this.status == "F") { this.dropPlayersWhoLeft(); }
         if (this.status == "F" && this.players.length < 2) { return this.returnToLobby(); }
-        // Someone left on the results screen: the roles no longer add up, so everyone starts neutral.
-        if (this.status == "F" && !this.hasCompleteRanking()) { this.clearRanking(); }
+        // Someone left after the last round, on the results screen or back in the lobby:
+        // the roles no longer add up, so everyone starts neutral.
+        if (!this.hasCompleteRanking()) { this.clearRanking(); }
         this.lastHumanActionAt = GamePresence.now();
         this.shuffleStartedAt = GamePresence.now();
         this.fastForward = false;
@@ -322,6 +339,70 @@ class PresidentGame extends Game {
             player.presidentStreak = 0;
             player.bomsStreak = 0;
         });
+    }
+    // The host runs the votes after a round. If the host has lost the connection, the first
+    // connected player stands in at once, so the results screen never waits for the host role to move.
+    canRunVotes() {
+        var host = this.players.find(player => player.playerKey == this.hostKey &&
+            (this.hostName == null || player.name == this.hostName));
+        if (!host || GamePresence.disconnectedAt(this.presence, host) == null) { return isLobbyHost(this); }
+        var standIn = this.players.find(player => player.playerKey != "PC" && player.gaveUp !== true &&
+            GamePresence.isOnline(this.presence, player));
+        return standIn != null && standIn.playerKey == getPlayerKey() && standIn.name == this.localPlayerName;
+    }
+    // A player who quit during the round kept a seat until it ended, so the ranking stayed whole.
+    // Once it is over they are gone, like anyone who leaves from the results screen.
+    dropPlayersWhoLeft() {
+        this.players = this.players.filter(player => player.gaveUp !== true || player.playerKey == "PC");
+    }
+    // Finishes the seat of a player whose leave reached the stored game without their own client
+    // playing it out; see leaveRecord. Returns whether anything changed.
+    finishDepartedPlayers() {
+        if (this.status != "S") { return false; }
+        var departed = this.players.filter(player => player.gaveUp === true && player.placement == 0);
+        departed.forEach(player => { if (this.status == "S") { Game.prototype.leavePlayer.call(this, player); } });
+        return departed.length > 0;
+    }
+    // Applies a leave to the stored game itself, for when the leaver's own copy may be out of date.
+    // Lobby and results seats are removed outright. A seat in a running round is only marked: the
+    // client driving the game finishes it, because that needs the cards and the turn as they are now.
+    static leaveRecord(current, name, playerKey) {
+        var players = current.spillere || [];
+        var index = players.findIndex(record => record.nick == name && record.spillerKey == playerKey);
+        if (index < 0) { return; }
+        var seat = players[index];
+        var others = players.filter((record, i) => i != index);
+        var activeHumans = others.filter(record => record.spillerKey != "PC" && record.gaveUp !== true &&
+            !(current.controllers || {})[GamePresence.playerId(record)]);
+        var next = Object.assign({}, current);
+        if (playerKey != "PC" && activeHumans.length == 0) {
+            players = players.slice();
+            players[index] = Object.assign({}, seat, { gaveUp: true });
+            return Object.assign(next, { status: "V", spillere: players, spillBunke: [], sinTur: -1, turnPause: null });
+        }
+        if (current.hostKey == playerKey && (current.hostName == null || current.hostName == name)) {
+            next.hostKey = activeHumans.length > 0 ? activeHumans[0].spillerKey : null;
+            next.hostName = activeHumans.length > 0 ? activeHumans[0].nick : null;
+        }
+        if (current.status == "S" || current.status == "G") {
+            if (seat.gaveUp === true && (current.status == "S" || seat.leaveAfterExchange === true)) { return; }
+            players = players.slice();
+            players[index] = Object.assign({}, seat, { gaveUp: true },
+                current.status == "G" ? { leaveAfterExchange: true } : {});
+            next.spillere = players;
+            return next;
+        }
+        // The results screen keeps showing the finished round; returnToLobby and startGame
+        // drop the roles if they no longer add up.
+        if (current.status == "O" && current.preservePlayerOrderOnStart) {
+            others = others.map(record => Object.assign({}, record, {
+                plassering: 0, lastPlacement: 0, presidentStreak: 0, bomsStreak: 0
+            }));
+            next.preservePlayerOrderOnStart = current.lobbyPlayerOrder === true;
+            next.shufflePlayerOrder = current.lobbyPlayerOrder !== true;
+        }
+        next.spillere = others;
+        return next;
     }
     // Remembers which stored revision the local game was built from; see isStaleSave.
     adoptRevision(revision) {
@@ -358,6 +439,7 @@ class PresidentGame extends Game {
         this.rules = Object.assign({}, this.rules, next);
         // Everyone confirms again under the new rules.
         this.players.forEach(player => { if (player.playerKey != "PC") { player.ready = false; } });
+        this.pendingReadyReset = true;
         this.lastHumanActionAt = GamePresence.now();
         this.save();
         return true;
@@ -367,13 +449,22 @@ class PresidentGame extends Game {
             player.playerKey != getPlayerKey() || !this.players.includes(player)) {
             throw ("Kan ikke endre klar-status nå.");
         }
-        var index = this.players.indexOf(player);
         var now = GamePresence.now();
         this.lastHumanActionAt = Math.max(Number(this.lastHumanActionAt) || 0, now);
-        return this.databaseRef.update({
-            [`spillere/${index}/ready`]: ready === true,
-            lastHumanActionAt: this.lastHumanActionAt
-        }).catch(error => {
+        // The seat is found by who sits in it: its position can change while this is on its way,
+        // and a write to a position nobody holds any more would leave a nameless seat behind.
+        return this.databaseRef.transaction(record => {
+            if (!record || record.status != "O") { return; }
+            var seats = record.spillere || [];
+            var index = seats.findIndex(seat => seat.nick == player.name && seat.spillerKey == player.playerKey);
+            if (index < 0) { return; }
+            seats = seats.slice();
+            seats[index] = Object.assign({}, seats[index], { ready: ready === true });
+            return Object.assign({}, record, {
+                spillere: seats,
+                lastHumanActionAt: Math.max(GamePresence.lastActivityAt(record) ?? 0, now)
+            });
+        }, undefined, false).catch(error => {
             console.error("Kunne ikke lagre klar-status.", error);
         });
     }
@@ -443,9 +534,12 @@ class PresidentGame extends Game {
         var failureReported = false;
         var exchangeAction = this.pendingExchangeAction;
         delete this.pendingExchangeAction;
+        var leaveAction = this.leaving || null;
+        var readyReset = this.pendingReadyReset === true;
+        delete this.pendingReadyReset;
         var snapshotUpdate = update;
         // The client's own unconfirmed saves count as known, so a quick second save is not dropped.
-        var knownRevisions = this.leaving === true || this.revisions == null ? null : this.revisions.slice();
+        var knownRevisions = this.revisions == null ? null : this.revisions.slice();
         var revision = newSaveRevision();
         this.revisions = (this.revisions || []).concat(revision).slice(-16);
         var stale = false;
@@ -460,8 +554,15 @@ class PresidentGame extends Game {
         if (typeof this.databaseRef.transaction == "function") {
             write = this.databaseRef.transaction(current => {
                 var update = snapshotUpdate;
-                if (current == null) {
-                    if (!allowCreate) { return; }
+                if (current == null || allowCreate) {
+                    if (!allowCreate) {
+                        // Without a cached copy the first run sees nothing. Giving up here would lose
+                        // the leave, so it answers "still nothing" and the server replies with the game.
+                        return leaveAction ? null : undefined;
+                    }
+                    // Room numbers are random and old rooms are kept, so the number may be taken.
+                    // A finished room is reused; a live one is left alone and the caller picks again.
+                    if (current != null && !GamePresence.isExpired(current)) { return; }
                     return Object.assign({}, update, {
                         rev: revision,
                         lastHumanActionAt: firebase.database.ServerValue?.TIMESTAMP ?? update.lastHumanActionAt
@@ -472,8 +573,39 @@ class PresidentGame extends Game {
                     return current.status == "V" ? undefined : Object.assign({}, current, { status: "V" });
                 }
                 if (expiredLocally) { return; }
-                stale = !exchangeAction && isStaleSave(current, update, knownRevisions);
+                if (leaveAction) {
+                    var behind = knownRevisions != null && current.rev != null &&
+                        !knownRevisions.includes(current.rev);
+                    // Lobby and results seats are always taken out of the stored list, and so is any
+                    // leave from a copy that is behind: writing that copy would undo other players' moves.
+                    if (behind || current.status == "O" || current.status == "F") {
+                        var left = PresidentGame.leaveRecord(current, leaveAction.name, leaveAction.playerKey);
+                        return left === undefined ? undefined : Object.assign(left, { rev: revision });
+                    }
+                }
+                stale = !exchangeAction && !leaveAction && isStaleSave(current, update, knownRevisions);
                 if (stale) { return; }
+                if (current.status == "O" && update.status == "O") {
+                    // Seats are added, removed, moved and renamed by their own transactions. A lobby
+                    // save built before one of them must not write its older list back over it.
+                    update = Object.assign({}, update, {
+                        spillere: (current.spillere || []).map(player => readyReset && player.spillerKey != "PC"
+                            ? Object.assign({}, player, { ready: false }) : player),
+                        hostKey: current.hostKey ?? update.hostKey,
+                        hostName: current.hostName ?? update.hostName,
+                        preservePlayerOrderOnStart: current.preservePlayerOrderOnStart ?? update.preservePlayerOrderOnStart,
+                        lobbyPlayerOrder: current.lobbyPlayerOrder ?? update.lobbyPlayerOrder
+                    });
+                } else if (current.status == "O" && (current.spillere || []).length > 0 &&
+                    (update.status == "S" || update.status == "G")) {
+                    // Starting deals cards to the seats this client knows. If someone joined or left
+                    // in the meantime the start is dropped and the host sees the lobby as it is now.
+                    var seats = players => players.map(player => JSON.stringify([player.nick, player.spillerKey])).sort().join();
+                    if (seats(current.spillere) != seats(update.spillere)) {
+                        stale = true;
+                        return;
+                    }
+                }
                 if (exchangeAction) {
                     if (current.status != "G" || current.shuffleStartedAt != update.shuffleStartedAt ||
                         current.runde != update.runde) { return; }
@@ -628,8 +760,11 @@ class PresidentGame extends Game {
         }
         var finished = super.finishGame();
         if (finished) {
+            // The stats read the players at once, so a player who quit still counts as last.
+            var stats = this.recordFinishedPlayerStats();
+            this.dropPlayersWhoLeft();
             this.save();
-            this.recordFinishedPlayerStats().catch(error => {
+            stats.catch(error => {
                 console.error("Kunne ikke lagre spillerstatistikk.", error);
             });
             this.beginGameEndVote();
@@ -678,6 +813,7 @@ class PresidentGame extends Game {
                 var roundStats = {};
                 if (newRound) {
                     completedRounds[roundKey] = true;
+                    completedRounds = recentRoundMarkers(completedRounds, [roundKey]);
                     var number = value => Number.isFinite(value) && value >= 0 ? value : 0;
                     var roundsPlayed = number(previous.roundsPlayed) + 1;
                     var placementTotal = number(previous.normalizedPlacementTotal) +
@@ -701,13 +837,13 @@ class PresidentGame extends Game {
                     nameUpdatedAt: Math.max(previous.nameUpdatedAt || 0, finishedAt),
                     names,
                     presidentWins: wins + Number(wonGame),
-                    presidentWinGames: winGames
+                    presidentWinGames: recentRoundMarkers(winGames, [gameId, roundKey])
                 }, roundStats);
             }, undefined, false)
         ));
     }
     beginGameEndVote() {
-        if (!isLobbyHost(this)) { return null; }
+        if (!this.canRunVotes()) { return null; }
         if (this.status != "F") {
             throw ("Spillet må være ferdig før sluttavstemningen starter.");
         }
@@ -779,7 +915,7 @@ class PresidentGame extends Game {
         return true;
     }
     resolveGameEndVote(timeoutReached = false) {
-        if (!isLobbyHost(this)) { return; }
+        if (!this.canRunVotes()) { return; }
         var vote = this.gameEndVote;
         if (this.status != "F" || vote == null) { return; }
         if (vote.result != null) {
@@ -838,7 +974,7 @@ class PresidentGame extends Game {
         );
     }
     claimGameEndVote() {
-        if (!isLobbyHost(this)) { return; }
+        if (!this.canRunVotes()) { return; }
         var vote = this.gameEndVote;
         if (this.status != "F" || vote == null || vote.result == null) { return; }
         var voteId = vote.id;
@@ -922,6 +1058,9 @@ class PresidentGame extends Game {
         if (this.status != "F") {
             throw ("Bare et ferdig spill kan gå tilbake til lobbyen.");
         }
+        this.dropPlayersWhoLeft();
+        // Someone left on the results screen: the lobby must not keep roles that no longer add up.
+        if (!this.hasCompleteRanking()) { this.clearRanking(); }
         this.players.forEach(player => {
             player.ready = false;
             player.cards = new CardDeck();
@@ -1201,7 +1340,7 @@ class PresidentGame extends Game {
         );
     }
     beginNeutralRoundVote() {
-        if (!isLobbyHost(this)) { return null; }
+        if (!this.canRunVotes()) { return null; }
         if (this.status != "F" || !this.needsNeutralRoundVote()) {
             throw ("Det er ikke grunnlag for en nøytralrunde-avstemning.");
         }
@@ -1265,7 +1404,7 @@ class PresidentGame extends Game {
         return true;
     }
     resolveNeutralRoundVote(timeoutReached = false) {
-        if (!isLobbyHost(this)) { return; }
+        if (!this.canRunVotes()) { return; }
         var vote = this.roundStartVote;
         if (this.status != "F" || vote == null) { return; }
         if (vote.result != null) {
@@ -1330,7 +1469,7 @@ class PresidentGame extends Game {
         );
     }
     claimNeutralRoundStart() {
-        if (!isLobbyHost(this)) { return; }
+        if (!this.canRunVotes()) { return; }
         var vote = this.roundStartVote;
         if (this.status != "F" || vote == null || vote.result == null) { return; }
         var voteId = vote.id;
@@ -1376,6 +1515,16 @@ class PresidentGame extends Game {
             throw ("Spilleren finnes ikke i dette spillet.");
         }
         if (this.status == "V") { return player; }
+        // The leaver stops listening, so nobody could retry a dropped save. The save applies the
+        // leave to the stored game instead whenever this copy may be behind it; see save().
+        this.leaving = { name: player.name, playerKey: player.playerKey };
+        try {
+            return this.applyLeave(player);
+        } finally {
+            this.leaving = null;
+        }
+    }
+    applyLeave(player) {
         if (GamePresence.isExpired(this) || (player.playerKey != "PC" &&
             !this.players.some(candidate => candidate !== player && candidate.gaveUp !== true &&
                 !GamePresence.isBot(this, candidate)))) {
@@ -1396,20 +1545,14 @@ class PresidentGame extends Game {
             this.hostKey = nextHost ? nextHost.playerKey : null;
             this.hostName = nextHost ? nextHost.name : null;
         }
-        // The leaver stops listening, so nobody could retry a dropped save: it is always written.
-        this.leaving = true;
-        try {
-            if (this.status == "S") { player.gaveUp = true; }
-            if (this.status != "G") {
-                return super.leavePlayer(player);
-            }
-            player.gaveUp = true;
-            if (player.leaveAfterExchange !== true) {
-                player.leaveAfterExchange = true;
-                this.save();
-            }
-        } finally {
-            this.leaving = false;
+        if (this.status == "S") { player.gaveUp = true; }
+        if (this.status != "G") {
+            return super.leavePlayer(player);
+        }
+        player.gaveUp = true;
+        if (player.leaveAfterExchange !== true) {
+            player.leaveAfterExchange = true;
+            this.save();
         }
         if (isLobbyHost(this)) { playBotTurn(this, player); }
         return player;
@@ -1493,6 +1636,10 @@ class PresidentGame extends Game {
     prepareRound() {
         this.playedCards = [];
         this.exchangeReady = null;
+        // Cleared for every round: a round without an exchange must not keep the last one's
+        // receipts, which the bots read as knowledge of who holds which cards.
+        this.exchangeReceipts = [];
+        this.skippedTrades = [];
         this.turnDirection = 1;
         // Build a fresh deck.
         var deck = new CardDeck();
@@ -1572,8 +1719,6 @@ class PresidentGame extends Game {
             });
             this.piles = [];
             this.status = "G"; // Exchange cards.
-            this.exchangeReceipts = [];
-            this.skippedTrades = [];
             this.setTurn(null);
             if (this.players.length >= 4) {
                 if (vicePresidentIndex < 0 || viceBumIndex < 0) {
@@ -1892,6 +2037,7 @@ class PresidentGame extends Game {
                         .sort((a, b) => a.placement - b.placement)
                         .map(player => player.name)
                 );
+                this.dropPlayersWhoLeft();
             } else {
                 var startIndex = -1;
                 if (this.roundStarterName != null) {

@@ -67,3 +67,15 @@ test("the public listing accepts exactly the fields the game writes, including t
     assert.match(listing.customRules[".validate"], /isNumber\(\) && newData\.val\(\) >= 1/);
     assert.deepEqual(listing.$other, { ".validate": false });
 });
+
+test("a stored counter cannot be removed to start again from zero, and clearing an emote waits like sending one", () => {
+    const record = rules.playerStats.$playerKey;
+    for (const counter of ["presidentWins", "roundsPlayed", "bomsCount"]) {
+        assert.match(record[counter][".validate"], /newData\.val\(\) >= data\.val\(\)/, `${counter} only grows`);
+        assert.ok(record[".write"].includes(
+            `(newData.child('${counter}').exists() || !data.child('${counter}').exists())`), `${counter} cannot be removed`);
+    }
+    assert.match(record[".write"], /newData\.exists\(\)/, "The record itself cannot be deleted");
+    const seat = rules.boms_emotes.$gameId.$seat[".write"];
+    assert.equal(seat.includes("!newData.exists()"), false, "A delete is not a way around the gap between emotes");
+});

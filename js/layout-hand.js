@@ -860,7 +860,7 @@ GameLayout.extend(class {
                                         return;
                                     }
                                     if (!playableStrengths.has(k.strengthRank)) {
-                                        showInvalidCardWarning(game);
+                                        showInvalidCardWarning(game, cardButton);
                                         return;
                                     }
                                     autoSuggestedCardKeys.clear();

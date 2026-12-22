@@ -3599,6 +3599,7 @@ test("expired result votes keep the vote count without tie hints or stale second
     const game = {
         status: "F", players: [player], roundStartVote: null,
         gameEndVote: { id: "vote", until: 100, votes: [{ playerId: "guest", choice: "lobby" }] },
+        canRunVotes: () => false,
         resolveGameEndVote(force) { assert.equal(force, true); resolutions++; }
     };
     const context = vm.createContext({
@@ -5723,18 +5724,31 @@ test("ready state persists and is reset on returning to the lobby", () => {
     assert.ok(game.players.every(player => player.ready === false));
 });
 
-test("readiness writes only the current player's ready field and the lobby activity time", async () => {
+test("readiness is written to the player's own seat wherever it now is, and never to an empty one", async () => {
     const { game, players } = setupGame();
     game.status = "O";
-    const writes = [];
-    game.databaseRef = {
-        update(value) { writes.push(value); return Promise.resolve(); }
-    };
+    const seat = name => ({ nick: name, spillerKey: name == "Human" ? "human-key" : "PC", ready: false });
+    let stored = { status: "O", lastHumanActionAt: 1, hostKey: "human-key",
+        spillere: ["Human", "Bot 1", "Bot 2"].map(seat) };
+    game.databaseRef = { transaction(transform) {
+        const next = transform(structuredClone(stored));
+        if (next !== undefined) { stored = next; }
+        return Promise.resolve({ committed: next !== undefined });
+    } };
     await game.setReady(players[0], true);
-    assert.equal(writes.length, 1);
-    assert.deepEqual(Object.keys(writes[0]).sort(), ["lastHumanActionAt", "spillere/0/ready"]);
-    assert.equal(writes[0]["spillere/0/ready"], true);
-    assert.equal(typeof writes[0].lastHumanActionAt, "number");
+    assert.deepEqual(stored.spillere.map(player => player.ready), [true, false, false]);
+    assert.equal(stored.hostKey, "human-key", "Nothing else in the lobby is touched");
+    assert.ok(stored.lastHumanActionAt > 1);
+
+    // The host moved the seats while the tap was on its way.
+    stored.spillere = ["Bot 2", "Bot 1", "Human"].map(seat);
+    await game.setReady(players[0], true);
+    assert.deepEqual(stored.spillere.map(player => player.ready), [false, false, true]);
+
+    // The player was removed: the tap must not create a seat without a name.
+    stored.spillere = ["Bot 1"].map(seat);
+    await game.setReady(players[0], true);
+    assert.deepEqual(stored.spillere, ["Bot 1"].map(seat));
     assert.throws(() => game.setReady(players[1], true), /klar-status/);
 });
 
@@ -6395,8 +6409,218 @@ test("a dropped background save asks the client to reload, and a leaving player'
     Object.assign(game, { lastHumanActionAt: Date.now(), localPlayerName: "Human" });
     players.forEach((player, index) => { player.turn = index == 1 ? 1 : 0; });
     game.leavePlayer(guest);
-    assert.equal(state.rejected, 1, "Nobody is left to retry a leave, so it is not dropped");
-    assert.equal(Array.from(state.record.spillere).length, 4);
+    assert.equal(state.rejected, 2, "A leave for a seat the stored game does not have changes nothing");
+    assert.equal(state.record.spillere, undefined, "The leaver's older copy is never written over the stored game");
+});
+
+// Four seats (host Human, two bots, Guest) in a stored game that this client has seen.
+function leaveFixture(status = "S") {
+    // A lobby save never adds seats (joining does), so the lobby is seeded from a results screen.
+    const fixture = staleSaveFixture({ status: status == "O" ? "F" : status, runde: 1, shuffleStartedAt: null });
+    const { game, players, types, state } = fixture;
+    const guest = new types.PresidentPlayer("Guest", "guest-key");
+    players.push(guest);
+    players.forEach((player, index) => {
+        player.cards = types.PresidentCard.deserializeDeck([{ farge: 1, verdi: 5 + index }, { farge: 2, verdi: 5 + index }]);
+        player.turn = status == "S" && index == 1 ? 1 : 0;
+    });
+    Object.assign(game, { status, turn: status == "S" ? 1 : -1, hostName: "Human", localPlayerName: "Human",
+        lastHumanActionAt: Date.now() });
+    game.save();
+    const transaction = game.databaseRef.transaction;
+    game.databaseRef.transaction = (transform, complete) =>
+        transaction(current => transform(structuredClone(current)), complete);
+    return { ...fixture, guest };
+}
+
+test("a leave from a copy that is behind marks the seat in the stored game and undoes nobody's move", () => {
+    const { game, players, guest, state, types } = leaveFixture();
+    // Another client plays on, so the stored game is now ahead of this one.
+    const seats = structuredClone(state.record.spillere);
+    Object.assign(seats[1], { kort: [], plassering: 1, sinTur: 0 });
+    seats[2].sinTur = 1;
+    state.record = { ...state.record, rev: "newer", sinTur: 2, spillere: seats };
+    game.leavePlayer(guest);
+    assert.equal(state.record.sinTur, 2, "The turn stays where the other players moved it");
+    assert.equal(state.record.spillere[1].plassering, 1, "A finished player stays finished");
+    assert.equal(state.record.spillere[3].gaveUp, true);
+    assert.equal(state.record.spillere[3].plassering, 0, "The driving client finishes the seat");
+    assert.notEqual(state.record.rev, "newer");
+
+    const driver = Object.assign(Object.create(types.PresidentGame.prototype), {
+        status: "S", turn: 2, players: types.PresidentPlayer.deserializePlayers(state.record.spillere),
+        piles: [], rules: {}, save() {}
+    });
+    assert.equal(driver.finishDepartedPlayers(), true);
+    assert.equal(driver.players[3].placement, 4, "Whoever left takes the last place");
+    assert.equal(driver.turn, 2);
+    assert.equal(driver.finishDepartedPlayers(), false);
+
+    // The host leaves from a stale copy: the role passes on in the stored game.
+    const hostLeaves = leaveFixture();
+    hostLeaves.state.record = { ...hostLeaves.state.record, rev: "newer" };
+    hostLeaves.game.leavePlayer(hostLeaves.players[0]);
+    assert.equal(hostLeaves.state.record.hostKey, "guest-key");
+    assert.equal(hostLeaves.state.record.hostName, "Guest");
+    assert.equal(hostLeaves.state.record.status, "S");
+});
+
+test("a leave from an up-to-date copy is played out at once, and one without a cached game still arrives", () => {
+    const { game, guest, state } = leaveFixture();
+    game.leavePlayer(guest);
+    assert.equal(state.record.spillere[3].gaveUp, true);
+    assert.equal(state.record.spillere[3].plassering, 4);
+
+    const uncached = leaveFixture();
+    const transaction = uncached.game.databaseRef.transaction;
+    let firstRun;
+    uncached.game.databaseRef.transaction = (transform, complete) => {
+        // The SDK first runs a transaction on its empty cache, then on what the server holds.
+        firstRun = transform(null);
+        return transaction(transform, complete);
+    };
+    uncached.state.record = { ...uncached.state.record, rev: "newer" };
+    uncached.game.leavePlayer(uncached.guest);
+    assert.equal(firstRun, null, "An empty cache must not abort the leave");
+    assert.equal(uncached.state.record.spillere[3].gaveUp, true);
+});
+
+test("the last human leaving a stale copy voids the stored game, and a lobby leave removes only that seat", () => {
+    const alone = leaveFixture();
+    alone.state.record = { ...alone.state.record, rev: "newer",
+        spillere: alone.state.record.spillere.slice(0, 3) };
+    alone.game.players.pop();
+    alone.game.leavePlayer(alone.players[0]);
+    assert.equal(alone.state.record.status, "V");
+
+    const lobby = leaveFixture("O");
+    const joiner = { ...lobby.state.record.spillere[3], nick: "Joiner", spillerKey: "joiner-key" };
+    // Joiner arrived after this client last saw the lobby; the revision does not change for a join.
+    lobby.state.record = { ...lobby.state.record,
+        spillere: [...lobby.state.record.spillere.slice(0, 3), joiner, lobby.state.record.spillere[3]] };
+    lobby.game.leavePlayer(lobby.guest);
+    assert.deepEqual(lobby.state.record.spillere.map(seat => seat.nick), ["Human", "Bot 1", "Bot 2", "Joiner"]);
+    assert.equal(lobby.state.record.status, "O");
+});
+
+test("lobby saves keep the stored seats, and a start is dropped when the seats changed", () => {
+    const events = [];
+    const globals = { document: { dispatchEvent: event => events.push(event.detail.phase) },
+        CustomEvent: class { constructor(type, init) { this.detail = init.detail; } } };
+    const fixture = staleSaveFixture({ status: "F", runde: 0, shuffleStartedAt: null }, { globals });
+    const { game, players, state } = fixture;
+    Object.assign(game, { status: "O", turn: -1, hostName: "Human", localPlayerName: "Human",
+        lastHumanActionAt: Date.now(), connectionOnline: true });
+    players.forEach(player => { player.ready = true; });
+    game.save();
+    const joiner = { ...state.record.spillere[0], nick: "Joiner", spillerKey: "joiner-key", ready: true };
+    state.record = { ...state.record, spillere: [...state.record.spillere, joiner] };
+
+    assert.equal(game.setCustomRules({ randomStarter: true }), true);
+    assert.deepEqual(state.record.spillere.map(seat => seat.nick), ["Human", "Bot 1", "Bot 2", "Joiner"],
+        "The host's older list does not push the new player out");
+    assert.deepEqual(state.record.spillere.map(seat => seat.ready), [false, true, true, false],
+        "Every human confirms again under the new rules");
+    assert.ok(Object.values(state.record.regler).includes(true), "The rule change itself is saved");
+
+    players[0].ready = true;
+    const before = state.record;
+    game.startGame();
+    assert.equal(state.record, before, "Cards are not dealt to a table the host has not seen");
+    assert.deepEqual(events, ["stale"], "The host's screen reloads the lobby");
+
+    const known = staleSaveFixture({ status: "F", runde: 0, shuffleStartedAt: null });
+    Object.assign(known.game, { status: "O", turn: -1, hostName: "Human", localPlayerName: "Human",
+        lastHumanActionAt: Date.now(), connectionOnline: true });
+    known.players.forEach(player => { player.ready = true; });
+    known.game.save();
+    known.game.startGame();
+    assert.equal(known.state.record.status, "S", "An unchanged lobby starts as before");
+});
+
+test("a new room reuses the number of a finished room but never replaces a live one", () => {
+    const { game, state } = staleSaveFixture({ status: "S", runde: 3, lastHumanActionAt: Date.now(), rev: "live",
+        spillere: "live hands" });
+    Object.assign(game, { status: "O", players: [], turn: -1, round: 0, lastHumanActionAt: Date.now() });
+    game.save(true);
+    assert.equal(state.rejected, 1);
+    assert.equal(state.record.spillere, "live hands");
+
+    state.record = { status: "V", runde: 3, presence: { old: true }, spillere: "old hands" };
+    game.save(true);
+    assert.equal(state.record.status, "O");
+    assert.equal(state.record.presence, undefined, "Nothing of the finished room is carried over");
+    assert.deepEqual(Array.from(state.record.spillere), []);
+});
+
+test("a player who quits mid-round is gone when it ends, and leaving out of turn ends a two-player round", () => {
+    const { game, players, types } = setupGame();
+    const guest = new types.PresidentPlayer("Guest", "guest-key");
+    players.push(guest);
+    players.forEach((player, index) => {
+        player.cards = [new types.PresidentCard(1, 5 + index)];
+        player.turn = index == 1 ? 1 : 0;
+    });
+    Object.assign(game, { hostName: "Human", localPlayerName: "Human", lastHumanActionAt: Date.now() });
+    game.save = () => {};
+    game.recordFinishedPlayerStats = () => {
+        assert.equal(game.players.length, 4, "The quitter still counts as last in the stats");
+        return Promise.resolve();
+    };
+    game.beginGameEndVote = () => {};
+    game.leavePlayer(guest);
+    assert.equal(guest.placement, 4);
+    assert.equal(game.status, "S", "Three players are still in the round");
+    players[0].placement = 1; players[1].placement = 2; players[2].placement = 3;
+    game.finishGame();
+    assert.deepEqual(Array.from(game.players, player => player.name), ["Human", "Bot 1", "Bot 2"]);
+    assert.equal(game.hasCompleteRanking(), true, "The three who remain keep their roles");
+
+    const duel = setupGame();
+    duel.players.splice(1, 2, new duel.types.PresidentPlayer("Guest", "guest-key"));
+    duel.players.forEach((player, index) => {
+        player.cards = [new duel.types.PresidentCard(1, 5 + index)];
+        player.turn = index == 1 ? 1 : 0;
+    });
+    Object.assign(duel.game, { turn: 1, hostName: "Human", localPlayerName: "Human", lastHumanActionAt: Date.now() });
+    duel.game.save = () => {};
+    duel.game.leavePlayer(duel.players[0]);
+    assert.deepEqual(Array.from(duel.players, player => player.placement), [2, 1]);
+    assert.equal(duel.game.turn, -1, "Nobody is asked to play against an empty table");
+    assert.equal(duel.game.turnPause.pendingGameEnd, true);
+});
+
+test("the lobby can start after the President left on the results screen", () => {
+    for (const leavingPlacement of [1, 3]) {
+        const { game, players } = setupGame();
+        const guest = new players[0].constructor("Guest", "guest-key");
+        players.push(guest);
+        const remaining = [1, 2, 3, 4].filter(placement => placement != leavingPlacement);
+        players.forEach(player => { player.placement = player === guest ? leavingPlacement : remaining.shift(); });
+        Object.assign(game, { status: "F", hostName: "Human", localPlayerName: "Human",
+            lastHumanActionAt: Date.now(), connectionOnline: true });
+        game.save = () => {};
+        game.leavePlayer(guest);
+        assert.ok(game.players.some(player => player.placement != 0), "The results screen keeps showing the round");
+        game.returnToLobby();
+        assert.ok(game.players.every(player => player.placement == 0), "The lobby shows no roles that cannot be played");
+        game.players.forEach(player => { player.ready = true; });
+        game.startGame();
+        assert.equal(game.status, "S");
+    }
+});
+
+test("a round without an exchange starts without the last round's exchange receipts", () => {
+    const { game, players } = setupGame();
+    Object.assign(game, { status: "O", hostName: "Human", localPlayerName: "Human",
+        lastHumanActionAt: Date.now(), connectionOnline: true,
+        exchangeReceipts: [{ id: "old", recipient: "Bot 1" }], skippedTrades: [{ id: "old" }] });
+    players.forEach(player => { player.ready = true; });
+    game.save = () => {};
+    game.startGame();
+    assert.equal(game.status, "S");
+    assert.equal(game.exchangeReceipts.length, 0);
+    assert.equal(game.skippedTrades.length, 0);
 });
 
 test("a player leaving on the results screen cannot break the next round", () => {
@@ -6440,4 +6664,43 @@ test("a complete ranking still trades after the results screen, and a lone playe
     alone.game.save = () => {};
     alone.game.startGame();
     assert.equal(alone.game.status, "O");
+});
+
+test("a connected player runs the vote when the host has lost the connection, and only then", () => {
+    const { game, players, stored } = finishedVotingGame();
+    const { GamePresence } = loadGame();
+    players[1].playerKey = "host-key";
+    Object.assign(game, { hostKey: "host-key", hostName: players[1].name, localPlayerName: players[0].name });
+    const session = (player, online) => ({ [GamePresence.playerId(player)]: { s: { online, changedAt: 1 } } });
+    game.presence = { ...session(players[0], true), ...session(players[1], true) };
+    assert.equal(game.canRunVotes(), false, "A connected host keeps the vote");
+    game.submitGameEndVote(players[0], "next_round");
+    game.submitGameEndVote(players[1], "next_round");
+    assert.equal(stored.gameEndVote.result, undefined);
+
+    game.presence = { ...session(players[0], true), ...session(players[1], false) };
+    assert.equal(game.canRunVotes(), true);
+    game.save = () => {};
+    game.resolveGameEndVote();
+    assert.equal(stored.gameEndVote.result, "next_round");
+    assert.equal(stored.gameEndVote.started, true);
+    assert.notEqual(game.status, "F", "The stand-in also starts the round the vote chose");
+});
+
+test("a stats record keeps only recent round markers, so it stops growing with every round", async () => {
+    const { game, players, profileRecords } = setupGame();
+    players.forEach((player, index) => { player.placement = index + 1; });
+    for (let round = 1; round <= 40; round++) {
+        Object.assign(game, { round, shuffleStartedAt: 1000 + round });
+        await game.recordFinishedPlayerStats();
+    }
+    const record = profileRecords["playerStats/human-key"];
+    assert.equal(record.roundsPlayed, 40, "Every round is still counted");
+    assert.equal(record.presidentWins, 40);
+    assert.equal(Object.keys(record.completedRounds).length, 30);
+    assert.ok(Object.keys(record.presidentWinGames).length <= 31);
+    assert.equal(record.completedRounds["test:40:1040"], true);
+    assert.equal(record.completedRounds["test:1:1001"], undefined);
+    await game.recordFinishedPlayerStats();
+    assert.equal(profileRecords["playerStats/human-key"].roundsPlayed, 40, "The latest round is not counted twice");
 });
