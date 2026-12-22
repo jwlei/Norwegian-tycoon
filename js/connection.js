@@ -1196,7 +1196,12 @@
             if (currentGame != game) { return; }
             if (phase == "stale") {
                 game.databaseRef.once("value").then(snapshot => {
-                    if (currentGame == game && currentGameListener) { currentGameListener(snapshot); }
+                    if (currentGame != game || !currentGameListener) { return; }
+                    // The dropped move's pause exists only here, so nothing would ever complete it and
+                    // release the reload. Whatever waits behind it is older than the reload.
+                    game.turnPause = null;
+                    presentationSnapshots = [];
+                    currentGameListener(snapshot);
                 }).catch(error => console.error("Kunne ikke hente spillet på nytt.", error));
                 return;
             }
@@ -1993,6 +1998,9 @@
                     snapshotRecord.turnPause?.id != activePause.id &&
                     (snapshotRecord.status == "S" || snapshotRecord.status == "F") &&
                     snapshotRecord.shuffleStartedAt == connectingGame.shuffleStartedAt) {
+                    // This client has moved on since: a copy from before its own unconfirmed save would roll
+                    // the page back when replayed, and a bot would play the same turn twice.
+                    if ((connectingGame.revisions || []).slice(0, -1).includes(snapshotRecord.rev)) { return; }
                     presentationSnapshots.push(snapshot);
                     return;
                 }
