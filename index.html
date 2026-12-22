@@ -55,7 +55,7 @@
     <link rel="stylesheet" href="css/common.css?rev=ab06da32">
     <link rel="stylesheet" href="css/game.css?rev=6a126a50">
     <link rel="stylesheet" href="css/mobile.css?rev=6217c4bf">
-    <link rel="stylesheet" href="css/theme.css?rev=6b59fb7f">
+    <link rel="stylesheet" href="css/theme.css?rev=201cdd7e">
     <link rel="stylesheet" href="css/color-themes.css?rev=be696cdb">
     <link rel="stylesheet" href="css/ui-refresh.css?rev=2182a750">
     <link rel="stylesheet" href="css/foil.css?rev=5aa8c97d">
@@ -455,7 +455,7 @@
             </div>
         </div>
     </div>
-    <div id="dialogJoinGame" class="dialog-container">
+    <div id="dialogJoinGame" class="dialog-container" data-dismiss="dialogJoinGameCancel">
         <div class="dialog-window">
             <div class="dialog-title">Bli med på spill</div>
             <div class="dialogBody">
@@ -465,7 +465,7 @@
                 <div id="joinGameError" role="alert" style="color: red;"></div>
             </div>
             <div class="dialog-footer">
-                <button type="button" onclick="showDialog('JoinGame',false);">Avbryt</button>
+                <button type="button" id="dialogJoinGameCancel" onclick="showDialog('JoinGame',false);">Avbryt</button>
                 <button type="submit" id="dialogJoinGameOk">Delta</button>
             </div>
             <script>
@@ -900,18 +900,18 @@
     <script src="js/identity.js?rev=1d5df15b"></script>
     <script src="js/bot.js?rev=79b906c6"></script>
     <script src="js/presence.js?rev=86cc0d83"></script>
-    <script src="js/game.js?rev=cd40594e"></script>
+    <script src="js/game.js?rev=50344542"></script>
     <script src="js/layout.js?rev=cc477b8e"></script>
     <script src="js/layout-animations.js?rev=0a158790"></script>
     <script src="js/layout-table.js?rev=4aeb64f2"></script>
     <script src="js/layout-hand.js?rev=c58de977"></script>
     <script src="js/engine.js?rev=aa9a877d"></script>
     <script src="js/bot-turn.js?rev=8a5ffc1d"></script>
-    <script src="js/emotes.js?rev=b89ea81a"></script>
-    <script src="js/connection.js?rev=ccc1e989"></script>
-    <script src="js/custom-rules.js?rev=0bf354e2"></script>
+    <script src="js/emotes.js?rev=bf646ed1"></script>
+    <script src="js/connection.js?rev=c653b879"></script>
+    <script src="js/custom-rules.js?rev=80a4d782"></script>
     <script src="js/leaderboard.js?rev=98194434"></script>
-    <script src="js/i18n.js?rev=6df72807"></script>
+    <script src="js/i18n.js?rev=4d4fbf51"></script>
 </body>
 
 </html>

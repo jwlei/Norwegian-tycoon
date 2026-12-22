@@ -660,7 +660,7 @@ function loadGame(cardStyle = null, globals = {}) {
         const source = fs.readFileSync(path.join(__dirname, "..", "js", file), "utf8");
         vm.runInContext(source, context);
     }
-    return vm.runInContext("({ PresidentGame, PresidentPlayer, PresidentCard, CardPile, BotAI, GameLayout, GamePresence, exchangeSummaryDuration, activeTradeOffer, isLobbyHost, availablePlayerName, sanitizePlayerName, BOT_NAMES, resultIconForPlacement, displayedPlayerPlacement, assignPlayerColors, isGiftPackage, isCardAllowedForExchange, chooseSuggestedPlayStrength, isSneakyTradeAvailable, hasSneakyConsent, tryAutoPass, getAvailableExchangeCards })", context);
+    return vm.runInContext("({ PresidentGame, PresidentPlayer, PresidentCard, CardPile, BotAI, GameLayout, GamePresence, exchangeSummaryDuration, activeTradeOffer, isLobbyHost, availablePlayerName, sanitizePlayerName, playerNameProblem, BOT_NAMES, resultIconForPlacement, displayedPlayerPlacement, assignPlayerColors, isGiftPackage, isCardAllowedForExchange, chooseSuggestedPlayStrength, isSneakyTradeAvailable, hasSneakyConsent, tryAutoPass, getAvailableExchangeCards })", context);
 }
 
 function independentExchangeFixture() {
@@ -1897,7 +1897,7 @@ test("quick play requires a count, uses the saved or localized name and starts a
         });
         let connections = 0;
         const context = vm.createContext({
-            currentGame: null, currentPlayerName: null, console,
+            currentGame: null, currentPlayerName: null, console, setTimeout, clearTimeout, cancelPendingJoin() {},
             document: {
                 getElementById: id => id === "mainMenu" ? menu : button,
                 querySelectorAll: () => options
@@ -1977,7 +1977,7 @@ test("quick play releases its setup listener after creation, subscription or sta
         let connections = 0;
         const context = vm.createContext({
             currentGame: null, currentPlayerName: null,
-            console: { error() {} },
+            console: { error() {} }, setTimeout, clearTimeout, cancelPendingJoin() {},
             document: { getElementById: id => id === "mainMenu" ? menu : button, querySelectorAll: () => [] },
             CustomRulesUI: { quickPlayRules: () => ({}) },
             PresidentGame: class {
@@ -3533,7 +3533,8 @@ test("joining a voided or expired room does not leave the current game", async (
         const game = { id: "456" };
         const context = vm.createContext({
             currentGame: game, GamePresence,
-            showPublicLobbyError() {},
+            showPublicLobbyError() {}, MENU_TIMEOUT_MS: 10000, setTimeout, clearTimeout,
+            document: { getElementById: () => ({ addEventListener() {} }) },
             voidExpiredSession() { voids++; },
             leaveCurrentGame() { assert.fail("The current game must not be left"); },
             firebase: { database: () => ({ ref: () => ({
@@ -3641,7 +3642,8 @@ function publicLobbyContext() {
     const context = vm.createContext({
         console: { error: (...args) => state.errors.push(args) }, currentGame: null,
         PUBLIC_LOBBY_PATH: "boms_public", PUBLIC_LOBBY_MAX_AGE_MS: 7200000, MAX_PLAYERS: 4,
-        localizedMessage: message => message,
+        localizedMessage: message => message, MENU_TIMEOUT_MS: 10000,
+        setTimeout() {},
         gameTurnSeconds: value => [1, 2, 3].includes(Number(value)) ? Number(value) : 2,
         document: {
             hidden: false, createElement: element, getElementById: () => list,
@@ -3847,7 +3849,7 @@ test("an empty name becomes the default for a new player, and stays invalid when
         GameLayout: { updateSharedView() {}, updatePlayerView() {} },
         clearWaitingSpectator() {}, saveLastUsedPlayerName() {}, showDialog() {},
         applyPlayerIdentity: async () => {}, localizedMessage: message => message, watchCardAppearance() {},
-        sanitizePlayerName: name => name.replace(/[^\p{L}\p{N} ]/gu, ""),
+        playerNameProblem: name => name == "" || /[^\p{L}\p{N} ]/u.test(name) ? "Ugyldig navn" : "",
         document: {
             getElementById(id) {
                 if (!elements.has(id)) {
@@ -5386,7 +5388,7 @@ test("name input validates the 24-character boundary without truncating letters 
     const source = fs.readFileSync(path.join(__dirname, "..", "js", "connection.js"), "utf8");
     const start = source.indexOf('        document.getElementById("dialogPlayerNameTxt").addEventListener("input"');
     const end = source.indexOf('        document.getElementById("playerRecoveryPin")', start);
-    const { sanitizePlayerName } = loadGame();
+    const { playerNameProblem } = loadGame();
     let validate;
     const input = {
         value: "", attributes: {},
@@ -5395,7 +5397,7 @@ test("name input validates the 24-character boundary without truncating letters 
         addEventListener(type, listener) { validate = listener; }
     };
     const context = vm.createContext({
-        sanitizePlayerName,
+        playerNameProblem,
         document: { getElementById: id => id == "dialogPlayerNameTxt" ? input : { textContent: "" } }
     });
     vm.runInContext(source.slice(start, end), context);
@@ -5408,7 +5410,7 @@ test("name input validates the 24-character boundary without truncating letters 
             assert.equal(input.value, symbol.repeat(length));
         }
     }
-    assert.match(source, /var invalidName = requestedName == "" \|\| Array\.from\(requestedName\)\.length > 24/);
+    assert.match(source, /var nameProblem = playerNameProblem\(requestedName\);/);
 });
 
 test("renaming adds a suffix atomically and preserves host, pile and vote identity", async () => {

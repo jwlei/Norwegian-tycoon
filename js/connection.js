@@ -310,6 +310,33 @@
 
         var pendingSpectatorJoinName = null;
 
+        // A new human takes over a bot's seat, so only a room of humans is full.
+        function hasNoSeatFor(game, playerKey) {
+            return game.players.length >= MAX_PLAYERS && !game.players.some(player =>
+                player.playerKey == "PC" || player.playerKey == playerKey);
+        }
+
+        // Next to a namesake the seat is called "Kari-1", while the saved name stays "Kari".
+        function ownSeatName(game, name) {
+            var own = game.players.filter(player => player.playerKey == getPlayerKey()).map(player => player.name);
+            if (own.includes(name)) { return name; }
+            return own.find(seat => {
+                var suffix = (seat.match(/-\d+$/) || [""])[0];
+                return suffix != "" && Array.from(name).slice(0, 24 - suffix.length).join("") + suffix == seat;
+            }) || name;
+        }
+
+        // The seat was granted after the player gave up on joining.
+        function giveSeatBack(game, player) {
+            // Unless the player has come back to the same room, where the seat is theirs.
+            if (player == null || (currentGame != game && currentGame?.id == game.id)) { return; }
+            try {
+                game.leavePlayer(player);
+            } catch (error) {
+                console.error("Kunne ikke gi fra seg plassen.", error);
+            }
+        }
+
         async function joinRememberedPlayerOrPrompt() {
             pendingSpectatorJoinName = null;
             var rememberedName = readLastUsedPlayerName();
@@ -326,16 +353,24 @@
                     return;
                 }
             }
+            if (hasNoSeatFor(currentGame, getPlayerKey())) {
+                // No name can help here: the player watches, and can take a seat when one is free.
+                showGameToast(`Spillet har plass til maks ${MAX_PLAYERS} spillere.`, currentGame);
+                return;
+            }
             if (rememberedName != "") {
                 var joiningGame = currentGame;
                 var result = await joiningGame.addPlayer(
-                    new PresidentPlayer(rememberedName, getPlayerKey())
+                    new PresidentPlayer(ownSeatName(joiningGame, rememberedName), getPlayerKey())
                 );
-                if (currentGame != joiningGame) { return; }
+                if (currentGame != joiningGame) {
+                    giveSeatBack(joiningGame, result.player);
+                    return;
+                }
                 if (result.player) {
                     currentPlayerName = result.player.name;
                     pendingNewGameName = false;
-                    saveLastUsedPlayerName(currentPlayerName);
+                    saveLastUsedPlayerName(rememberedName);
                     GameLayout.updateSharedView(currentGame, result.player);
                     GameLayout.updatePlayerView(currentGame, result.player);
                     scheduleBotLoop();
@@ -396,7 +431,6 @@
                 pendingSpectatorJoinName = null;
                 currentPlayerName = result.player.name;
                 clearWaitingSpectator();
-                saveLastUsedPlayerName(currentPlayerName);
                 GameLayout.updateSharedView(game, result.player);
                 GameLayout.updatePlayerView(game, result.player);
             } else {
@@ -704,6 +738,7 @@
         }
 
         function showConnectGameDialog() {
+            cancelPendingJoin();
             document.getElementById("dialogJoinGameId").value = null;
             document.getElementById("joinGameError").textContent = "";
             showDialog("JoinGame", true);
@@ -1714,18 +1749,43 @@
             });
         });
 
+        const MENU_TIMEOUT_MS = 10000;
+        const NO_ANSWER_TEXT = "Fikk ikke svar. Sjekk nettforbindelsen og prøv igjen.";
+        // Without a connection Firebase never rejects a request: it waits for the connection to return.
+        function withTimeout(request) {
+            var timer;
+            return Promise.race([request, new Promise((resolve, reject) => {
+                timer = setTimeout(() => reject(new Error(NO_ANSWER_TEXT)), MENU_TIMEOUT_MS);
+            })]).finally(() => clearTimeout(timer));
+        }
+
+        // The requests of a quick play that timed out are still carried out once the connection is back.
+        async function abandonQuickPlay(game, lastRequest) {
+            try {
+                await lastRequest;
+                var player = game.players.find(candidate => candidate.playerKey == getPlayerKey());
+                if (player) { game.leavePlayer(player); }
+            } catch (error) {
+                console.error("Kunne ikke rydde opp etter hurtigspillet.", error);
+            }
+        }
+
         async function startQuickPlay() {
             if (quickPlayPending || currentGame != null || ![2, 3, 4].includes(quickPlayPlayerCount)) {
                 return;
             }
             quickPlayPending = true;
+            cancelPendingJoin();
             var menu = document.getElementById("mainMenu");
             var button = document.getElementById("quickPlayButton");
             menu.inert = true;
             button.disabled = true;
+            button.textContent = "Starter hurtigspill …";
             showPublicLobbyError("");
             var game = null;
             var setupListener = null;
+            var lastRequest = null;
+            var answer = request => withTimeout(lastRequest = request);
             try {
                 for (var attempt = 0; ; attempt++) {
                     game = new PresidentGame(null, true, CustomRulesUI.quickPlayRules());
@@ -1734,17 +1794,18 @@
                         setupListener = resolve;
                         game.databaseRef.on("value", setupListener, reject);
                     });
-                    var [created] = await Promise.all([game.creation, setupReady]);
+                    var [created] = await answer(Promise.all([game.creation, setupReady]));
                     // The random room number belongs to a game in progress: draw another one.
                     if (!created || created.committed !== false) { break; }
                     game.databaseRef.off("value", setupListener);
                     setupListener = null;
                     if (attempt >= 3) { throw new Error("Fant ikke et ledig spill-nummer."); }
                 }
-                var name = readLastUsedPlayerName() || localizedMessage("Spiller");
+                var savedName = readLastUsedPlayerName();
+                var name = savedName || localizedMessage("Spiller");
                 var human = new PresidentPlayer(name, getPlayerKey());
                 human.ready = true;
-                var result = await game.addPlayer(human);
+                var result = await answer(game.addPlayer(human));
                 if (!result.player) { throw new Error(result.text); }
                 name = result.player.name;
                 game.localPlayerName = name;
@@ -1753,23 +1814,27 @@
                     var availableNames = BOT_NAMES.filter(candidate =>
                         !usedNames.includes(candidate.toLocaleLowerCase()));
                     var botName = availableNames[Math.floor(Math.random() * availableNames.length)];
-                    var botResult = await game.addPlayer(new PresidentPlayer(botName, "PC"));
+                    var botResult = await answer(game.addPlayer(new PresidentPlayer(botName, "PC")));
                     if (!botResult.player) { throw new Error(botResult.text); }
                 }
-                await game.startGame();
+                await answer(game.startGame());
                 currentGame = game;
                 currentPlayerName = name;
-                saveLastUsedPlayerName(name);
+                // The stand-in name was not chosen: the player is still asked when joining others.
+                if (savedName) { saveLastUsedPlayerName(savedName); }
                 connectGame();
             } catch (error) {
                 console.error("Kunne ikke starte hurtigspill.", error);
-                showPublicLobbyError("Kunne ikke starte hurtigspill. Prøv igjen.");
+                var timedOut = error.message == NO_ANSWER_TEXT;
+                showPublicLobbyError(timedOut ? NO_ANSWER_TEXT : "Kunne ikke starte hurtigspill. Prøv igjen.");
+                if (timedOut) { abandonQuickPlay(game, lastRequest); }
             } finally {
                 if (game != null && setupListener != null) {
                     game.databaseRef.off("value", setupListener);
                 }
                 quickPlayPending = false;
                 menu.inert = false;
+                button.textContent = "Start hurtigspill";
                 button.disabled = quickPlayPlayerCount == null;
             }
         }
@@ -1777,6 +1842,7 @@
         document.getElementById("quickPlayButton").addEventListener("click", startQuickPlay);
 
         var publicLobbies = [];
+        var publicLobbyListState = "loading";
 
         function joinableLobbies() {
             var oldest = Date.now() - PUBLIC_LOBBY_MAX_AGE_MS;
@@ -1822,9 +1888,13 @@
             if (empty == null) {
                 empty = document.createElement("div");
                 empty.className = "public-lobby-empty";
-                empty.textContent = "Ingen åpne lobbyer akkurat nå";
                 list.appendChild(empty);
             }
+            empty.textContent = {
+                loading: "Henter åpne lobbyer …",
+                failed: "Får ikke hentet lobbyene. Sjekk nettforbindelsen.",
+                loaded: "Ingen åpne lobbyer akkurat nå"
+            }[publicLobbyListState];
             empty.hidden = lobbies.length != 0;
             var available = new Map(lobbies.map(lobby => [lobby.id, lobby]));
             var buttons = new Map();
@@ -1861,7 +1931,8 @@
                 var lobby = available.get(id);
                 button.classList.toggle("is-running", !lobby.waiting);
                 var name = `${lobby.host} · ${lobby.players}/${MAX_PLAYERS}`;
-                var status = lobby.waiting ? "Venter i lobby" : "Spill pågår";
+                var isFull = lobby.waiting && lobby.players >= MAX_PLAYERS && lobby.bots == 0;
+                var status = isFull ? "Fullt – bare se på" : lobby.waiting ? "Venter i lobby" : "Spill pågår";
                 var [nameText, rulesTag] = button.children[0].children;
                 if (nameText.textContent != name) { nameText.textContent = name; }
                 rulesTag.hidden = lobby.customRules == 0;
@@ -1871,12 +1942,14 @@
             });
         }
 
-        function showPublicLobbyError(text) {
+        function showPublicLobbyError(text, isProgress = false) {
             var error = document.getElementById("publicLobbyError");
             error.textContent = text;
+            error.classList.toggle("is-progress", isProgress);
         }
 
         function updatePublicLobbies(snapshot) {
+            publicLobbyListState = "loaded";
             publicLobbies = [];
             snapshot.forEach(child => {
                 var lobby = child.val();
@@ -1897,10 +1970,18 @@
             renderPublicLobbies();
         }
         var publicLobbyRef = firebase.database().ref(PUBLIC_LOBBY_PATH);
+        function markPublicLobbiesFailed() {
+            if (publicLobbyListState != "loading") { return; }
+            publicLobbyListState = "failed";
+            renderPublicLobbies();
+        }
         publicLobbyRef.on("value", updatePublicLobbies, function (error) {
             console.error("Kunne ikke hente offentlige lobbyer.", error);
+            markPublicLobbiesFailed();
         });
         renderPublicLobbies();
+        // The list keeps trying: it fills in by itself when the connection is back.
+        setTimeout(markPublicLobbiesFailed, MENU_TIMEOUT_MS);
 
         var publicLobbyRefreshPending = false;
         async function refreshPublicLobbies() {
@@ -1940,8 +2021,10 @@
         document.getElementById('lobbyMainMenuButton').addEventListener('click', connectToAnotherGame);
 
         function joinGameById(id, onFail) {
-            showPublicLobbyError("");
             var targetId = String(id || "").trim();
+            if (pendingJoin != null && pendingJoin.id == targetId) { return; }
+            cancelPendingJoin();
+            showPublicLobbyError("");
             if (targetId == "") {
                 onFail("Skriv inn et spill-nummer.");
                 return;
@@ -1950,18 +2033,31 @@
                 showDialog("JoinGame", false);
                 return;
             }
+            var previousGame = currentGame;
+            var join = { id: targetId, game: null };
+            join.timer = setTimeout(function () {
+                var movedOn = currentGame != (join.game || previousGame);
+                cancelPendingJoin();
+                if (!movedOn) { onFail(NO_ANSWER_TEXT); }
+            }, MENU_TIMEOUT_MS);
+            pendingJoin = join;
+            showJoinProgress(true);
             // Check the target first so a failed attempt keeps the current game.
             firebase.database().ref(`boms_1/${targetId}`).once("value").then(function (snapshot) {
+                if (pendingJoin != join) { return; }
+                if (currentGame != previousGame) { endPendingJoin(); return; }
                 if (!snapshot.exists() || GamePresence.isExpired(snapshot.val())) {
                     if (snapshot.exists()) { voidExpiredSession(firebase.database().ref(`boms_1/${targetId}`)); }
+                    endPendingJoin();
                     onFail("Kunne ikke koble til. Er spill-nummeret riktig?");
                     return;
                 }
                 if (currentGame != null) { leaveCurrentGame(); }
-                currentGame = new PresidentGame(targetId);
+                currentGame = join.game = new PresidentGame(targetId);
                 currentPlayerName = null;
                 var shouldJoin = true;
                 connectGame(function () {
+                    if (pendingJoin == join) { endPendingJoin(); }
                     if (currentGame == null) {
                         onFail("Kunne ikke koble til. Er spill-nummeret riktig?");
                     } else {
@@ -1973,9 +2069,37 @@
                     }
                 });
             }).catch(function () {
+                if (pendingJoin != join) { return; }
+                cancelPendingJoin();
                 onFail("Kunne ikke koble til. Prøv igjen.");
             });
         }
+
+        // The join that is waiting for an answer, from the code dialog or from the lobby list.
+        var pendingJoin = null;
+        function showJoinProgress(isPending) {
+            var button = document.getElementById("dialogJoinGameOk");
+            button.disabled = isPending;
+            button.textContent = isPending ? "Kobler til …" : "Delta";
+            showPublicLobbyError(isPending ? "Kobler til …" : "", isPending);
+        }
+        function endPendingJoin() {
+            if (pendingJoin == null) { return; }
+            clearTimeout(pendingJoin.timer);
+            pendingJoin = null;
+            showJoinProgress(false);
+        }
+        // An answer that comes after this is ignored, so it can't seat a player who gave up.
+        function cancelPendingJoin() {
+            var join = pendingJoin;
+            endPendingJoin();
+            if (join?.game != null && join.game == currentGame) {
+                disconnectGameListener();
+                currentGame = null;
+            }
+        }
+
+        document.getElementById("dialogJoinGameCancel").addEventListener("click", cancelPendingJoin);
 
         document.getElementById('dialogJoinGameOk').addEventListener('click', function () {
             joinGameById(document.getElementById("dialogJoinGameId").value, function (text) {
@@ -3034,15 +3158,17 @@
         });
         document.getElementById("dialogPlayerNameTxt").addEventListener("input", function () {
             var name = this.value.trim();
-            var invalid = name == "" || Array.from(name).length > 24 || sanitizePlayerName(name) != name;
-            this.classList.toggle("input-soft-error", invalid);
-            this.setAttribute("aria-invalid", String(invalid));
-            document.getElementById("playerNameError").textContent = "";
+            var usesDefaultName = name == "" && !document.getElementById("playerDefaultNameHint").hidden;
+            var problem = usesDefaultName ? "" : playerNameProblem(name);
+            this.classList.toggle("input-soft-error", problem != "");
+            this.setAttribute("aria-invalid", String(problem != ""));
+            document.getElementById("playerNameError").textContent = problem;
         });
         document.getElementById("playerRecoveryPin").addEventListener("input", function () {
             var invalid = !PlayerIdentity.isRecoveryPin(this.value);
             this.classList.toggle("input-soft-error", invalid);
             this.setAttribute("aria-invalid", String(invalid));
+            document.getElementById("playerNameError").textContent = "";
         });
         document.getElementById("playerRecoveryPin").addEventListener("keydown", function (event) {
             if (event.key == "Enter") { document.getElementById("dialogPlayerNameOk").click(); }
@@ -3097,6 +3223,7 @@
 
         document.getElementById("dialogPlayerNameCancel").addEventListener("click", async function () {
             showDialog("PlayerName", false);
+            document.getElementById("dialogPlayerNameOk").cancelled = true;
             if (!pendingNewGameName) { return; }
             var game = currentGame;
             pendingNewGameName = false;
@@ -3117,11 +3244,13 @@
 
         document.getElementById('dialogPlayerNameOk').addEventListener('click', async function () {
             var requestedName = document.getElementById('dialogPlayerNameTxt').value.trim();
-            if (requestedName == "" && !document.getElementById("playerDefaultNameHint").hidden) { requestedName = localizedMessage("Spiller"); }
-            var invalidName = requestedName == "" || Array.from(requestedName).length > 24 ||
-                sanitizePlayerName(requestedName) != requestedName;
+            var usesDefaultName = requestedName == "" && !document.getElementById("playerDefaultNameHint").hidden;
+            if (usesDefaultName) { requestedName = localizedMessage("Spiller"); }
+            var nameProblem = playerNameProblem(requestedName);
+            var invalidName = nameProblem != "";
             document.getElementById("dialogPlayerNameTxt").classList.toggle("input-soft-error", invalidName);
             document.getElementById("dialogPlayerNameTxt").setAttribute("aria-invalid", String(invalidName));
+            document.getElementById("playerNameError").textContent = nameProblem;
             if (invalidName) {
                 return;
             }
@@ -3130,11 +3259,16 @@
                 !PlayerIdentity.isRecoveryPin(pinField.value);
             pinField.classList.toggle("input-soft-error", invalidPin);
             pinField.setAttribute("aria-invalid", String(invalidPin));
-            if (invalidPin) { return; }
+            if (invalidPin) {
+                document.getElementById("playerNameError").textContent =
+                    "PIN må ha 6 sifre. Eldre PIN kan fortsatt brukes til gjenoppretting.";
+                return;
+            }
             if (requestedName != "") {
                 var submit = document.getElementById("dialogPlayerNameOk");
                 if (submit.disabled) { return; }
                 submit.disabled = true;
+                submit.cancelled = false;
                 try {
                     if (currentPlayerName != null && currentGame != null && currentGame.status != "O") {
                         throw new Error("Kan ikke endre navn under spill.");
@@ -3164,14 +3298,15 @@
                             return;
                         }
                         currentPlayerName = renameResult.player.name;
-                        saveLastUsedPlayerName(currentPlayerName);
+                        saveLastUsedPlayerName(requestedName);
                         GameLayout.updateSharedView(currentGame, renameResult.player);
                         GameLayout.updatePlayerView(currentGame, renameResult.player);
                         showDialog("PlayerName", false);
                     } else {
+                        if (submit.cancelled) { return; }
                         if (currentGame.status == "S" || currentGame.status == "G") {
                             pendingSpectatorJoinName = requestedName;
-                            saveLastUsedPlayerName(requestedName);
+                            if (!usesDefaultName) { saveLastUsedPlayerName(requestedName); }
                             registerWaitingSpectator(currentGame);
                             showDialog("PlayerName", false);
                             return;
@@ -3179,13 +3314,16 @@
                         var key = getPlayerKey();
                         var joiningGame = currentGame;
                         var newPlayerResult = await joiningGame.addPlayer(new PresidentPlayer(requestedName, key));
-                        if (currentGame != joiningGame) { return; }
+                        if (currentGame != joiningGame || submit.cancelled) {
+                            giveSeatBack(joiningGame, newPlayerResult.player);
+                            return;
+                        }
                         if (newPlayerResult.player) {
                             pendingSpectatorJoinName = null;
                             pendingNewGameName = false;
                             currentPlayerName = newPlayerResult.player.name;
                             clearWaitingSpectator();
-                            saveLastUsedPlayerName(currentPlayerName);
+                            if (!usesDefaultName) { saveLastUsedPlayerName(requestedName); }
                             GameLayout.updateSharedView(currentGame, newPlayerResult.player);
                             GameLayout.updatePlayerView(currentGame, newPlayerResult.player);
                             showDialog("PlayerName", false);

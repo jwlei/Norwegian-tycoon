@@ -404,6 +404,14 @@ function sanitizePlayerName(name) {
     return name.replace(/[^0-9A-ZÆØÅa-zæøå \/\-\p{Script_Extensions=Katakana}\p{Script_Extensions=Hiragana}\p{Script=Han}\p{Extended_Pictographic}\u200d\ufe0f]/gu, "");
 }
 
+// Why a name can't be used, or "" when it can.
+function playerNameProblem(name) {
+    if (name == "") { return "Skriv inn et navn."; }
+    if (Array.from(name).length > 24) { return "Navnet kan ha maks 24 tegn."; }
+    return sanitizePlayerName(name) == name ? ""
+        : "Navnet kan bare ha bokstavene A–Å, tall, mellomrom, bindestrek, skråstrek, emoji og japanske eller kinesiske tegn.";
+}
+
 function availablePlayerName(name, usedNames) {
     var used = new Set(usedNames.map(value => value.toLocaleLowerCase()));
     var candidate = name;

@@ -752,9 +752,14 @@ class EmoteSettings {
     static view = { arranging: false, emote: null, slot: null, placed: null };
 
     static loadout() { return normalizeEmoteLoadout(getCookie("EmoteLoadout")); }
-    static updatedAt() { return Number(getCookie("EmoteLoadoutUpdatedAt")) || 0; }
+    // The time only counts for the player ID it was made with: a recovered profile's own set wins
+    // over what this device used before.
+    static updatedAt() {
+        return getCookie("EmoteLoadoutKey") == getPlayerKey() ? Number(getCookie("EmoteLoadoutUpdatedAt")) || 0 : 0;
+    }
     static store(loadout, updatedAt) {
         setCookie("EmoteLoadout", loadout.join(","), 1000);
+        setCookie("EmoteLoadoutKey", getPlayerKey(), 1000);
         setCookie("EmoteLoadoutUpdatedAt", updatedAt, 1000);
         this.updateSummary();
     }
@@ -774,7 +779,9 @@ class EmoteSettings {
     static sync() {
         var ref = this.remoteRef();
         if (!ref) { return; }
+        var key = getPlayerKey();
         ref.once("value").then(snapshot => {
+            if (getPlayerKey() != key) { return; }
             var remote = snapshot.val();
             var remoteAt = Number(remote?.updatedAt) || 0;
             if (remote && remoteAt > this.updatedAt()) {
@@ -782,6 +789,9 @@ class EmoteSettings {
                 this.render();
             } else if (this.updatedAt() > remoteAt) {
                 this.upload();
+            } else if (!remote && getCookie("EmoteLoadout")) {
+                // An ID without a saved set takes over the one chosen on this device.
+                this.save(this.loadout());
             }
         }).catch(error => console.warn("Kunne ikke hente emotes for spiller-IDen.", error));
     }

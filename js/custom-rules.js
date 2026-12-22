@@ -233,7 +233,9 @@ var CustomRulesUI = (function () {
     // Public lobbies with custom rules ask before joining; the listing only carries the count.
     function confirmJoin(lobby, join) {
         if (!(lobby.customRules > 0)) { join(); return; }
-        firebase.database().ref(`boms_1/${lobby.id}/regler`).once("value").then(snapshot => {
+        showPublicLobbyError("Kobler til …", true);
+        withTimeout(firebase.database().ref(`boms_1/${lobby.id}/regler`).once("value")).then(snapshot => {
+            showPublicLobbyError("");
             var rules = activeCustomRules(customRulesFromRecord(snapshot.val()));
             if (!rules.length) { join(); return; }
             document.getElementById("joinRulesTitle").textContent = `Bli med i spillet til ${lobby.host}?`;
@@ -245,7 +247,9 @@ var CustomRulesUI = (function () {
                 join();
             };
             showDialog("JoinRules", true);
-        }, () => join());
+        }, error => {
+            if (error.message == NO_ANSWER_TEXT) { showPublicLobbyError(NO_ANSWER_TEXT); } else { join(); }
+        });
     }
 
     function prepareRulesDialog(game) {
