@@ -706,6 +706,7 @@ class PresidentGame extends Game {
                 } else if (!allowCreate) {
                     this.status = "V";
                 }
+                if (leaveAction) { this.handOverListing(snapshot && snapshot.val()); }
                 this.updatePublicListing();
                 notifyLocalAction(committed ? "saved" : "rejected", snapshot);
                 // A dropped bot move or timer save has no player waiting on it, so reload quietly.
@@ -726,10 +727,20 @@ class PresidentGame extends Game {
             }
         }
         if (write && typeof write.catch == "function") { write.catch(failed); }
+        if (leaveAction) { this.leaveWrites.push(write); }
         this.updatePublicListing();
         return write;
     }
+    // The host's client keeps the public listing up to date. A player on the way out only removes it
+    // when the room closed, and otherwise must not take it along when the page is closed later.
+    handOverListing(record) {
+        var listingRef = firebase.database().ref(`${PUBLIC_LOBBY_PATH}/${this.id}`);
+        if (record == null || record.status == "V") { listingRef.remove().catch(() => { }); }
+        listingRef.onDisconnect().cancel().catch(() => { });
+    }
     updatePublicListing() {
+        // The player has left: this copy is no longer kept up to date.
+        if (this.leaveWrites) { return; }
         var listingRef = firebase.database().ref(`${PUBLIC_LOBBY_PATH}/${this.id}`);
         var humans = (this.players || []).filter(player => player.playerKey != "PC");
         var listed = !GamePresence.isExpired(this) && this.isPublic === true && humans.length > 0;
@@ -745,7 +756,7 @@ class PresidentGame extends Game {
             turnSeconds: gameTurnSeconds(this.turnSeconds),
             waiting: this.status == "O",
             ...(activeCustomRules(this.rules).length > 0 ? { customRules: activeCustomRules(this.rules).length } : {}),
-            ts: Date.now()
+            ts: GamePresence.now()
         }).catch(error => {
             console.error("Kunne ikke oppdatere offentlig lobby.", error);
         });
@@ -1518,11 +1529,35 @@ class PresidentGame extends Game {
         // The leaver stops listening, so nobody could retry a dropped save. The save applies the
         // leave to the stored game instead whenever this copy may be behind it; see save().
         this.leaving = { name: player.name, playerKey: player.playerKey };
+        this.leaveWrites = [];
         try {
             return this.applyLeave(player);
         } finally {
             this.leaving = null;
         }
+    }
+    // Resolves once the stored game no longer counts on the leaver, or with false if that never happened.
+    // A leave on its way when the connection drops fails instead of being sent again, so it is repeated
+    // here; the repeat waits for the connection. It stops if the player has gone back to the room.
+    async confirmLeave(leaver, hasReturned) {
+        var results = await Promise.allSettled(this.leaveWrites || []);
+        if (results.every(result => result.status == "fulfilled")) { return true; }
+        for (var attempt = 0; attempt < 5; attempt++) {
+            if (hasReturned()) { return true; }
+            try {
+                var result = await this.databaseRef.transaction(current => {
+                    if (current == null) { return null; }
+                    if (GamePresence.isExpired(current)) { return; }
+                    var left = PresidentGame.leaveRecord(current, leaver.name, leaver.playerKey);
+                    return left === undefined ? undefined : Object.assign(left, { rev: newSaveRevision() });
+                }, undefined, false);
+                this.handOverListing(result.snapshot.val());
+                return true;
+            } catch (error) {
+                console.error("Kunne ikke forlate spillet.", error);
+            }
+        }
+        return false;
     }
     applyLeave(player) {
         if (GamePresence.isExpired(this) || (player.playerKey != "PC" &&

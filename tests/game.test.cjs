@@ -3641,7 +3641,7 @@ function publicLobbyContext() {
     const snapshot = records => ({ forEach: callback => records.forEach(record => callback({ val: () => record })) });
     const context = vm.createContext({
         console: { error: (...args) => state.errors.push(args) }, currentGame: null,
-        PUBLIC_LOBBY_PATH: "boms_public", PUBLIC_LOBBY_MAX_AGE_MS: 7200000, MAX_PLAYERS: 4,
+        PUBLIC_LOBBY_PATH: "boms_public", PUBLIC_LOBBY_MAX_AGE_MS: 7200000, MAX_PLAYERS: 4, GamePresence: { now: () => Date.now() },
         localizedMessage: message => message, MENU_TIMEOUT_MS: 10000,
         setTimeout() {},
         gameTurnSeconds: value => [1, 2, 3].includes(Number(value)) ? Number(value) : 2,
@@ -6296,6 +6296,7 @@ function staleSaveFixture(stored, options = {}) {
         if (next === undefined) { state.rejected++; } else { state.record = next; }
         if (complete) { complete(null, next !== undefined, { val: () => state.record }); }
     } };
+    fixture.game.handOverListing = () => {};
     return { ...fixture, state };
 }
 

@@ -340,6 +340,8 @@
         "Ta tilbake plassen": "Take back your seat",
         "Du har ikke lenger en plass i dette spillet.": "You no longer have a seat in this game.",
         "Spillet finnes ikke lenger.": "The game no longer exists.",
+        "Spillet er avsluttet.": "The game has ended.",
+        "Du er fjernet fra spillet.": "You have been removed from the game.",
         "Kunne ikke koble til spillet. Prøv igjen.": "Could not connect to the game. Try again.",
         "Du kan ikke avslå dette byttet.": "You cannot decline this exchange.",
         "Handlingen er ikke lenger tilgjengelig.": "This action is no longer available.",

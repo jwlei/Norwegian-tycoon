@@ -241,6 +241,7 @@ function lobbyList() {
     const context = vm.createContext({
         console, currentGame: null, joinRandomPublicLobby() {}, MAX_PLAYERS: 4, PUBLIC_LOBBY_PATH: "boms_public",
         PUBLIC_LOBBY_MAX_AGE_MS: 7200000, MENU_TIMEOUT_MS: 10000, gameTurnSeconds: () => 2,
+        GamePresence: { now: () => Date.now() },
         document: { createElement: node, getElementById: () => list, addEventListener() {} },
         firebase: { database: () => ({ ref: () => ({ on: (type, callback) => {
             page.receive = lobbies => callback({ forEach: each => lobbies.forEach(lobby => each({ val: () => lobby })) });

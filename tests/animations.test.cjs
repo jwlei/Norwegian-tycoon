@@ -1047,7 +1047,7 @@ test("leaving during the final toast discards buffered results without advancing
         connection: null, currentGameSubscription: null, gameEndVoteRefreshTimer: null,
         handleTurnPause: () => { throw new Error("Disconnected games must not advance"); }
     });
-    vm.runInContext(source.slice(source.indexOf("        function disconnectGameListener()"),
+    vm.runInContext(source.slice(source.indexOf("        function disconnectGameListener("),
         source.indexOf("        function leaveCurrentGame()")), context);
     context.disconnectGameListener();
     context.hideGameToast();

@@ -798,7 +798,7 @@ function lifecycleGame({ serverTimestamp = null } = {}) {
     const firebase = { database: () => ({ ref: path => path.startsWith("boms_1/") ? root : {
         set(value) { listing.value = value; return Promise.resolve(); },
         remove() { listing.value = null; listing.removed++; return Promise.resolve(); },
-        onDisconnect: () => ({ remove() {} })
+        onDisconnect: () => ({ remove() {}, cancel: () => Promise.resolve() })
     } }) };
     if (serverTimestamp != null) {
         firebase.database.ServerValue = { TIMESTAMP: { ".sv": "timestamp" } };

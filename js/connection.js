@@ -82,7 +82,7 @@
             });
         }
         function voidExpiredSession(ref) {
-            ref.transaction(record => record && GamePresence.isExpired(record) && record.status != "V"
+            return ref.transaction(record => record && GamePresence.isExpired(record) && record.status != "V"
                 ? GamePresence.reconcile(record, GamePresence.now()) : undefined, undefined, false)
                 .then(result => {
                     if (result.committed) {
@@ -166,12 +166,16 @@
             var controlled = player && GamePresence.isBot(currentGame, player);
             var online = currentGame.connectionOnline !== false;
             if (connection && connection.online && currentGame.isPublic && isLobbyHost(currentGame)) {
-                if (!connection.listingHost) {
-                    connection.listingHost = true;
+                // Players who leave don't touch the listing, so the host also updates it when the seats change.
+                var listed = JSON.stringify([currentGame.status == "O", currentGame.players.map(seat => seat.name)]);
+                if (connection.listed != listed) {
+                    connection.listed = listed;
                     currentGame.updatePublicListing();
                 }
             } else if (connection) {
-                connection.listingHost = false;
+                // The host role moved on, for instance because the same seat left from another tab.
+                if (connection.listed && connection.online) { currentGame.handOverListing(currentGame); }
+                connection.listed = null;
             }
             GameLayout.updatePlayers(currentGame, player);
             updateFastForwardButton();
@@ -676,8 +680,8 @@
             scheduleBotLoop();
         }
 
-        function disconnectGameListener() {
-            if (connection) { connection.stop(); connection = null; }
+        function disconnectGameListener(leave = null) {
+            if (connection) { connection.stop(leave); connection = null; }
             if (currentGameSubscription != null && currentGameListener != null) {
                 currentGameSubscription.off("value", currentGameListener);
             }
@@ -692,17 +696,21 @@
 
         function leaveCurrentGame() {
             var game = currentGame;
+            var leave = null;
             // The leave is sent while the game is still listened to: a transaction on a path nobody
             // listens to starts from an empty cache and would have nothing to leave.
             if (game != null && currentPlayerName != null) {
                 var player = game.getPlayer(currentPlayerName);
                 try {
-                    if (player != null) { game.leavePlayer(player); }
+                    if (player != null) {
+                        game.leavePlayer(player);
+                        leave = game.confirmLeave(player, () => currentGame != null && currentGame.id == game.id);
+                    }
                 } catch (error) {
                     console.error("Kunne ikke forlate spillet.", error);
                 }
             }
-            disconnectGameListener();
+            disconnectGameListener(leave);
             clearWaitingSpectator();
             document.getElementById("noticeToast").classList.remove("is-visible");
             clearExchangeSummary();
@@ -1845,7 +1853,7 @@
         var publicLobbyListState = "loading";
 
         function joinableLobbies() {
-            var oldest = Date.now() - PUBLIC_LOBBY_MAX_AGE_MS;
+            var oldest = GamePresence.now() - PUBLIC_LOBBY_MAX_AGE_MS;
             return publicLobbies.filter(lobby => lobby.ts > oldest);
         }
 
@@ -2110,6 +2118,7 @@
 
         function connectGame(afterConnect = function () { }) {
             disconnectGameListener();
+            showPublicLobbyError("");
             if (turnPauseRefreshTimer != null) {
                 clearTimeout(turnPauseRefreshTimer);
                 turnPauseRefreshTimer = null;
@@ -2182,9 +2191,10 @@
                     return;
                 }
                 pendingResultsSnapshot = null;
+                var voiding = null;
                 if (snapshotRecord != null && GamePresence.isExpired(snapshotRecord,
                     connection ? connection.now() : GamePresence.now())) {
-                    voidExpiredSession(connectingGame.databaseRef);
+                    voiding = voidExpiredSession(connectingGame.databaseRef);
                     snapshotRecord = null;
                 }
                 if (snapshotRecord != null) {
@@ -2225,7 +2235,17 @@
                     connectingGame.preservePlayerOrderOnStart =
                         snapshotRecord["preservePlayerOrderOnStart"] === true;
                     connectingGame.lobbyPlayerOrder = snapshotRecord.lobbyPlayerOrder === true;
+                    var ownSeat = (connectingGame.players || []).findIndex(seat => seat.name == currentPlayerName);
+                    var seatCount = (connectingGame.players || []).length;
                     connectingGame.players = PresidentPlayer.deserializePlayers(storedPlayers);
+                    // A new name on the same seat is the player's own rename, not a removal.
+                    if (ownSeat >= 0 && !connectingGame.getPlayer(currentPlayerName) &&
+                        (storedPlayers.length != seatCount || storedPlayers[ownSeat].spillerKey != getPlayerKey())) {
+                        currentPlayerName = null;
+                        connection.registeredId = null;
+                        forgetActiveGame(connectingGame.id);
+                        showChoiceDialog("Du er fjernet fra spillet.", ["OK"], [function () { }]);
+                    }
                     connectingGame.cardStyles = snapshotRecord.cardStyles || {};
                     connectingGame.cardFoils = snapshotRecord.cardFoils || {};
                     connectingGame.piles = ((connectingGame.status == "G") ? PresidentGame.deserializeExchanges(storedPiles) : PresidentCard.deserializePiles(storedPiles));
@@ -2272,7 +2292,7 @@
                     scheduleBotLoop();
                     tryAutoPass(connectingGame, connectingGame.getPlayer(currentPlayerName));
                 } else {
-                    disconnectGameListener();
+                    disconnectGameListener(voiding);
                     clearShuffleAnimation();
                     if (roundVoteRefreshTimer != null) {
                         clearTimeout(roundVoteRefreshTimer);
@@ -2289,6 +2309,7 @@
                     resetGameLog(null);
                     GameLayout.updateSharedView(null, null);
                     GameLayout.updatePlayerView(null, null);
+                    showPublicLobbyError(connectingGame.players ? "Spillet er avsluttet." : "Spillet finnes ikke lenger.");
                 }
                 afterConnect();
             };

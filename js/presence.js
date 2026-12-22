@@ -429,14 +429,24 @@ class GamePresence {
         }
     }
 
-    stop() {
+    // With a leave on its way, the session stays until the leave is confirmed. Removing it writes below the
+    // game's path, which makes the SDK drop the leave if anyone else wrote meanwhile. If the leave failed,
+    // the session is marked offline instead, so the seat is taken over like any lost connection.
+    stop(leave = null) {
         this.stopped = true;
         clearInterval(this.ticker);
         this.connectedRef.off("value", this.onConnected);
         this.offsetRef.off("value", this.onOffset);
-        if (this.session) {
+        if (!this.session) { return; }
+        var endSession = left => {
+            if (left === false) {
+                this.session.set({ online: false, changedAt: firebase.database.ServerValue.TIMESTAMP })
+                    .catch(error => console.error("Kunne ikke avslutte tilkoblingen.", error));
+                return;
+            }
             this.session.onDisconnect().cancel().catch(error => console.error("Kunne ikke avslutte tilkoblingen.", error));
             this.session.remove().catch(error => console.error("Kunne ikke fjerne tilkoblingen.", error));
-        }
+        };
+        if (leave) { leave.then(endSession); } else { endSession(); }
     }
 }
