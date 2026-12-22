@@ -20,6 +20,24 @@ The version comes from `<meta name="app-version">` in `index.html`: 1.4.4 become
 `1.4.4` and versionCode `10404`. Google Play rejects an upload whose versionCode it has already
 seen, so bump the site version before building a new release.
 
+## Check before release
+
+A build that succeeds and is signed can still crash on launch, so open the APK on an emulator or phone:
+
+```powershell
+adb -s <serial> install -r app\build\outputs\apk\release\app-release.apk
+adb -s <serial> logcat -d -s AndroidRuntime:E
+```
+
+Tap the icon between the two commands. The game should show, and the log should be empty. Do it once
+with Chrome and once without (`adb -s <serial> shell pm disable-user --user 0 com.android.chrome`, then
+`pm enable com.android.chrome`), because the two take different routes: Chrome loads the site itself,
+the WebView fallback loads it inside the app. Use an emulator for the second one: disabling Chrome can
+also change the default browser.
+
+On the route without Chrome, also open Settings and go Back, once with the Back key
+(`adb -s <serial> shell input keyevent 4`) and once with the back swipe. The dialog should close and the app stay open.
+
 ## Signing
 
 The upload key is `%USERPROFILE%\.android-keys\boms-upload.jks`. Its password is in
