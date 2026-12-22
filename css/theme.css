@@ -1251,14 +1251,15 @@ select:focus-visible {
 .card-foil-option.is-locked .card-foil-option__select::after {
     position: absolute;
     top: 50%;
-    right: 4px;
+    /* Fits in the button's right padding, clear of the name and the badge. */
+    right: 3px;
     color: var(--danger);
     content: "×";
-    font-size: 3rem;
+    font-size: 2rem;
     font-weight: 700;
     line-height: 1;
     pointer-events: none;
-    transform: translate(-50%, -55%);
+    transform: translateY(-55%);
 }
 
 .card-style-list .card-foil-option__select,
@@ -1276,19 +1277,17 @@ select:focus-visible {
 
 .card-style-option__unlock,
 .card-foil-option__unlock {
-    position: absolute;
-    z-index: 3;
-    top: 50%;
-    left: 50%;
-    max-width: calc(100% - 12px);
-    padding: 3px 7px;
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin: 4px auto 0;
+    padding: 2px 5px;
     border: 1px solid var(--line);
     border-radius: 6px;
     background: var(--surface-soft);
     color: var(--muted);
     font-size: 0.68rem;
     text-align: center;
-    transform: translate(-50%, -50%);
     pointer-events: none;
 }
 
@@ -2387,6 +2386,15 @@ select:focus-visible {
     }
 }
 
+/* A low, wide window: the table row can be lower than a card sized from the window. Size the card from
+   the row instead, less 35px for the line of text under it and room for a tilted card's corners. */
+@media (orientation: landscape) and (min-height: 501px) {
+    .table-card-pile {
+        --table-card-height: min(clamp(96px, 25vh, 190px),
+            max(40px, calc(var(--board-height, 100vh) * 0.85 - 35px)));
+    }
+}
+
 .table-pile-summary {
     position: absolute;
     z-index: 60;
@@ -2432,6 +2440,14 @@ select:focus-visible {
     height: calc(var(--table-card-height) + var(--pile-depth) + 10px);
     transform: translate(-50%, -50%);
     z-index: var(--play-index);
+}
+
+/* Each play lies a little lower than the one before it. Lift those that would reach the line of text;
+   on a higher table this is 0. */
+@media (orientation: landscape) and (min-height: 501px) {
+    .table-play {
+        top: calc(50% - max(0px, calc(var(--pile-depth) / 2 + var(--table-card-height) * 0.585 + 36px - var(--board-height, 100vh) / 2)));
+    }
 }
 
 .table-deck .table-play__card {
@@ -3099,7 +3115,14 @@ body[data-message-timer-bar="off"] .game-toast::after {
     max-width: 100%;
 }
 
-.vote-choice .player-summary__name { width: 100%; text-align: center; }
+.vote-choice .player-summary__name {
+    width: fit-content;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--player-color, #cfd4dc);
+    color: #17191d;
+    text-align: center;
+}
 
 .game-end-vote__choices {
     display: grid;
@@ -3691,7 +3714,6 @@ body[data-message-timer-bar="off"] .game-toast::after {
     background: var(--surface-soft);
     color: var(--muted);
     font-size: 0.8rem;
-    opacity: 0.45;
 }
 
 #gameShell.game-active.Lobby > #playerList .player-summary__name {
@@ -3705,6 +3727,27 @@ body[data-message-timer-bar="off"] .game-toast::after {
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* A phone held sideways: the seats are too low for a name, a status and the host's remove button
+   under each other, and the name gave way. The button moves beside them. */
+@media (orientation: landscape) and (max-height: 500px) {
+    #gameShell.game-active.Lobby > #playerList .player-summary {
+        gap: 4px 8px;
+    }
+
+    #gameShell.game-active.Lobby > #playerList .player-summary:has(> button) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-auto-rows: min-content;
+        align-content: center;
+        justify-items: center;
+    }
+
+    #gameShell.game-active.Lobby > #playerList .player-summary > button {
+        grid-column: 2;
+        grid-row: 1 / 3;
+    }
 }
 
 #gameShell.game-active.Lobby > #gameTable,
@@ -4754,6 +4797,19 @@ body[data-message-timer-bar="off"] .game-toast::after {
         /* Room for the settings button on the left and the three buttons on the right. */
         padding: 4px calc(env(safe-area-inset-right) + 164px) 2px calc(env(safe-area-inset-left) + 60px);
         pointer-events: none;
+    }
+
+    /* "1 spiller venter ..." gets a strip of its own above the seats while someone waits. */
+    #gameShell.game-active:not(.Lobby):not(.GameFinished) > #waitingPlayers {
+        top: calc(env(safe-area-inset-top) + 2px);
+    }
+
+    #gameShell.game-active:not(.Lobby):not(.GameFinished):has(> #waitingPlayers:not([hidden])) {
+        grid-template-rows: 58px 0 minmax(58px, 1fr) 48px calc(var(--shell-hand-card-height) + 32px);
+    }
+
+    #gameShell.game-active:not(.Lobby):not(.GameFinished):has(> #waitingPlayers:not([hidden])) > #playerList {
+        padding-top: 16px;
     }
 
     #gameShell.game-active:not(.Lobby):not(.GameFinished) > #playerList .player-summary,

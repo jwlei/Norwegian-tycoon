@@ -112,7 +112,7 @@ class GameLayout {
             name.className = "player-summary__name";
             name.textContent = player.name;
             this.enableNameExpansion(name);
-            name.style.color = player.displayColor;
+            name.style.setProperty("--player-color", player.displayColor);
             column.appendChild(name);
         });
         return column;

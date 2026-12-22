@@ -484,7 +484,7 @@ test("foil locks show win requirements, block locked selection and exempt the na
     const themeCss = fs.readFileSync(path.join(__dirname, "..", "css", "theme.css"), "utf8");
     assert.match(themeCss, /\.card-foil-option\.is-locked \.card-foil-option__select::after\s*\{[^}]*content:\s*"×";/);
     assert.doesNotMatch(themeCss, /\.card-foil-option\.is-locked \.card-style-option__cards/);
-    assert.match(themeCss, /\.card-foil-option__unlock\s*\{[^}]*position:\s*absolute;[^}]*top:\s*50%;[^}]*left:\s*50%;[^}]*text-align:\s*center;/);
+    assert.match(themeCss, /\.card-foil-option__unlock\s*\{[^}]*display:\s*block;[^}]*margin:\s*4px auto 0;[^}]*text-align:\s*center;/);
     assert.match(themeCss, /\.card-foil-option__unlock\s*\{[^}]*border:\s*1px solid var\(--line\);/);
     const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
     for (const id of ["emoteProgress", "cardFoilProgress", "cardStyleProgress"]) {
