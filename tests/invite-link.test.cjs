@@ -24,7 +24,7 @@ test("an invite link stays in the address until the player has a seat, then only
         let rewrites = 0;
         const context = vm.createContext({
             URL, URLSearchParams, currentGame: null, currentPlayerName: null,
-            window: { location },
+            window: { location, addEventListener() {} },
             history: {
                 state: { kept: true },
                 replaceState(state, title, url) {
@@ -56,6 +56,44 @@ test("an invite link stays in the address until the player has a seat, then only
         vm.runInContext(pageLoad, context);
         assert.deepEqual(joined, [], "A reload after that does not go back to the invited room");
     }
+});
+
+test("the invite also leaves the history entry under the one the player was seated on", () => {
+    // Back, and the page's own Back guard, step between entries, and each entry keeps its own address.
+    const invited = "https://playboms.eu/?gameid=123";
+    const entries = [{ href: invited }, { href: invited }];
+    let current = 1;
+    const listeners = {};
+    const location = { get href() { return entries[current].href; }, get search() { return new URL(entries[current].href).search; } };
+    const stored = new Map();
+    const context = vm.createContext({
+        URL, URLSearchParams, currentGame: null, currentPlayerName: null,
+        window: { location, addEventListener: (type, listener) => { listeners[type] = listener; } },
+        sessionStorage: { getItem: key => stored.has(key) ? stored.get(key) : null, setItem: (key, value) => stored.set(key, String(value)) },
+        history: { state: null, replaceState(state, title, url) { entries[current].href = String(url); } },
+        PresidentGame: class { constructor(id) { this.id = id; } },
+        connectAndPromptForPlayerName() {}
+    });
+    const pageLoad = `(() => { ${slice("        const inviteParams",
+        '        document.getElementById("resumeGameButton").addEventListener')}
+        return dropInviteFromAddress; })()`;
+    const stepBack = () => { current = 0; listeners.popstate({ state: null }); };
+
+    vm.runInContext(pageLoad, context);
+    stepBack();
+    assert.equal(entries[0].href, invited, "Without a seat, going back keeps the invite");
+
+    current = 1;
+    vm.runInContext(pageLoad, context)();
+    assert.equal(entries[1].href, "https://playboms.eu/");
+    // A reload during the game starts the page again on the cleaned entry; the tab still knows the invite was used.
+    vm.runInContext(pageLoad, context);
+    stepBack();
+    assert.equal(entries[0].href, "https://playboms.eu/", "A reload from the menu must not return to the invited room");
+
+    entries[0].href = "https://playboms.eu/?gameid=999";
+    stepBack();
+    assert.equal(entries[0].href, "https://playboms.eu/?gameid=999", "An invite to another room is not the used one");
 });
 
 test("getting a seat is what drops the invite from the address", () => {

@@ -2892,13 +2892,6 @@ body[data-message-timer-bar="off"] .game-toast::after {
 
 .settings-list #changeNameButton { width: 100%; }
 
-#spectatorJoinToast {
-    pointer-events: none;
-    cursor: default;
-}
-
-#spectatorJoinToast::after { display: none; }
-
 .player-summary__name,
 .game-over__name > span:first-child {
     display: block;

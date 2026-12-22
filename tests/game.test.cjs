@@ -3760,7 +3760,7 @@ test("invites generate gameid links and accept both new and legacy links", () =>
         let click;
         const context = vm.createContext({
             URL, URLSearchParams, currentGame: { id: "789" }, currentPlayerName: "Guest",
-            window: { location: { search } },
+            window: { location: { search }, addEventListener() {} },
             PresidentGame: class { constructor(id) { this.id = id; } },
             connectAndPromptForPlayerName() { joined = context.currentGame.id; },
             showInviteLink(id, url) { invite = { id, url }; },

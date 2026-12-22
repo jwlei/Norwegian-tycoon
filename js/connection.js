@@ -359,7 +359,7 @@
             }
             if (hasNoSeatFor(currentGame, getPlayerKey())) {
                 // No name can help here: the player watches, and can take a seat when one is free.
-                showGameToast(`Spillet har plass til maks ${MAX_PLAYERS} spillere.`, currentGame);
+                showNotice(`Spillet har plass til maks ${MAX_PLAYERS} spillere.`, currentGame);
                 return;
             }
             if (rememberedName != "") {
@@ -2325,13 +2325,24 @@
         const inviteId = inviteParams.get("gameid") || inviteParams.get("spillid");
         // Once the player has a seat in any room, the invite has done its job: left in the address, a later
         // reload would pull the player back to the invited room. Until then it stays, so a reload keeps it.
+        const USED_INVITE_KEY = "norwegian-tycoon-used-invite";
         function dropInviteFromAddress() {
             const address = new URL(window.location.href);
-            if (!address.searchParams.has("gameid") && !address.searchParams.has("spillid")) { return; }
+            const invite = address.searchParams.get("gameid") || address.searchParams.get("spillid");
+            if (invite == null) { return; }
+            try { sessionStorage.setItem(USED_INVITE_KEY, invite); } catch (error) { }
             address.searchParams.delete("gameid");
             address.searchParams.delete("spillid");
             history.replaceState(history.state, "", address.href);
         }
+        // Each history entry has its own address, and the game is shown on an extra entry (backGuard in
+        // shared.js). The menu's entry underneath still holds the invite when the player comes back to it.
+        window.addEventListener("popstate", () => {
+            const params = new URLSearchParams(window.location.search);
+            var used = null;
+            try { used = sessionStorage.getItem(USED_INVITE_KEY); } catch (error) { }
+            if (used != null && used == (params.get("gameid") || params.get("spillid"))) { dropInviteFromAddress(); }
+        });
         if (inviteId && /^[1-9]\d{0,5}$/.test(inviteId)) {
             currentGame = new PresidentGame(inviteId);
             currentPlayerName = null;

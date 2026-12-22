@@ -83,7 +83,7 @@ test("the player's session outlives the leave, so removing it cannot make the da
         GameLayout: { updateSharedView: shown => { menuShown = shown == null; }, updatePlayerView() { } },
         game, connection: presence, currentGame: game, currentPlayerName: "Anna",
         currentGameSubscription: null, currentGameListener: null,
-        ...Object.fromEntries(["spectatorJoinToastTimer", "turnPauseRefreshTimer", "roundVoteRefreshTimer",
+        ...Object.fromEntries(["turnPauseRefreshTimer", "roundVoteRefreshTimer",
             "gameEndVoteRefreshTimer", "gameToastTimer"].map(name => [name, null])),
         ...Object.fromEntries(["clearWaitingSpectator", "clearExchangeSummary", "hideGameToast", "clearShuffleAnimation",
             "forgetActiveGame", "resetGameLog"].map(name => [name, () => { }]))

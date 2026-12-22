@@ -55,7 +55,7 @@ function menu(globals = {}) {
         readLastUsedPlayerName: () => context.rememberedName,
         saveLastUsedPlayerName: name => context.saved.push(name),
         showDialog: (name, visible) => context.dialogs.push([name, visible]),
-        showGameToast: text => context.toasts.push(text),
+        showGameToast: text => context.toasts.push(text), showNotice: text => context.toasts.push(text),
         promptForPlayerName: (...args) => context.prompts.push(args),
         showSpectatorJoinToast() {}, registerWaitingSpectator() {}, clearWaitingSpectator() {},
         scheduleBotLoop() {}, disconnectGameListener() {}, watchCardAppearance() {},
