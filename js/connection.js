@@ -105,7 +105,10 @@
             }
             updateResumeButton();
         }
-        function forgetActiveGame() {
+        // With a room id, a saved seat in another room is kept.
+        function forgetActiveGame(gameId = null) {
+            var saved = gameId == null ? null : readResumableGame();
+            if (saved && saved.id != String(gameId)) { return; }
             try { localStorage.removeItem(resumeStorageKey); }
             catch (error) { console.warn("Kunne ikke fjerne lagret spill.", error); }
             updateResumeButton();
@@ -692,7 +695,7 @@
             lastShownTurnPauseId = null;
             clearingPauseId = null;
             currentGame = null;
-            forgetActiveGame();
+            forgetActiveGame(game?.id);
             currentPlayerName = null;
             pendingNewGameName = false;
             pendingSpectatorJoinName = null;
@@ -1963,7 +1966,10 @@
                     if (currentGame == connectingGame) { showGameToast(message, connectingGame); }
                 },
                 remember: player => {
-                    if (currentGame == connectingGame) { rememberActiveGame(player); }
+                    if (currentGame == connectingGame) {
+                        rememberActiveGame(player);
+                        dropInviteFromAddress();
+                    }
                 }
             });
             connectingGame.onRoundStarted = function () {
@@ -2110,7 +2116,7 @@
                         gameEndVoteRefreshTimer = null;
                     }
                     currentGame = null;
-                    forgetActiveGame();
+                    forgetActiveGame(connectingGame.id);
                     clearWaitingSpectator();
                     currentPlayerName = null;
                     resetGameLog(null);
@@ -2129,6 +2135,15 @@
 
         const inviteParams = new URLSearchParams(window.location.search);
         const inviteId = inviteParams.get("gameid") || inviteParams.get("spillid");
+        // Once the player has a seat in any room, the invite has done its job: left in the address, a later
+        // reload would pull the player back to the invited room. Until then it stays, so a reload keeps it.
+        function dropInviteFromAddress() {
+            const address = new URL(window.location.href);
+            if (!address.searchParams.has("gameid") && !address.searchParams.has("spillid")) { return; }
+            address.searchParams.delete("gameid");
+            address.searchParams.delete("spillid");
+            history.replaceState(history.state, "", address.href);
+        }
         if (inviteId && /^[1-9]\d{0,5}$/.test(inviteId)) {
             currentGame = new PresidentGame(inviteId);
             currentPlayerName = null;
