@@ -47,6 +47,7 @@ GameLayout.extend(class {
             element._deferredHandUpdate = { game, player };
             return;
         }
+        var handFocus = this.captureHandFocus(element);
         element._deferredHandUpdate = null;
         element._handGestureActive = null;
         element._handOwner = null;
@@ -73,6 +74,12 @@ GameLayout.extend(class {
         playButton.hidden = true;
         playButton.disabled = true;
         playButton.onclick = null;
+        // Flick mode shows no Play button, but a screen reader or switch has no other way to play.
+        playButton.classList.toggle("visually-hidden", GameLayout.playInputMode() == "flick");
+        // Pass disappears once it is used.
+        passButton.onclick = () => {
+            if ([passButton, document.body].includes(document.activeElement)) { GameLayout.focusHand(); }
+        };
         var previousHandOwner = selectedCardOwner;
         var previousCardBounds = this.captureHandCardBounds(element);
         if (typeof CardDepth != "undefined") { CardDepth.stopObservingFoils(element); }
@@ -96,6 +103,7 @@ GameLayout.extend(class {
             element.onlostpointercapture = null;
             element.onwheel = null;
             element.scrollLeft = 0;
+            if (handFocus) { this.focusHand(handFocus); }
             return;
         }
         var ownerKey = `${game.id}:${player.name}`;
@@ -655,8 +663,7 @@ GameLayout.extend(class {
             game.playCards(player, pile);
             return true;
         };
-        playButton.hidden = GameLayout.playInputMode() == "flick" ||
-            game.status != "S" || player.placement != 0 ||
+        playButton.hidden = game.status != "S" || player.placement != 0 ||
             GamePresence.isBot(game, player);
         var updatePlayButtonDisabled = function () {
             var selectedPile = new CardPile(player.name, ...player.cards.filter(card =>
@@ -703,6 +710,24 @@ GameLayout.extend(class {
             if (handScrollDrag) { element.onpointercancel(); }
         };
         playButton.onpointerdown = releaseHeldCard;
+        // A click or Enter raises a whole rank; Space picks card by card, so part of a pair can be played too.
+        var toggleSingleCard = function (card) {
+            var cardKey = `${card.suit}:${card.rank}`;
+            autoSuggestedCardKeys.clear();
+            if (selectedCardStrength != card.strengthRank) { clearCardSelection(); }
+            if (!selectedCardKeys.delete(cardKey)) {
+                var topPile = game.topPile();
+                var maxCards = topPile == null ? Infinity
+                    : card.strengthRank == PresidentCard.clubThreePower() ? 1
+                        : (hasFourOfKindOnTop(game) ? 4 : topPile.length);
+                if (selectedCardKeys.size >= maxCards) {
+                    selectedCardKeys.delete(Array.from(selectedCardKeys).pop());
+                }
+                selectedCardKeys.add(cardKey);
+            }
+            selectedCardStrength = selectedCardKeys.size == 0 ? null : card.strengthRank;
+            GameLayout.updateHand(game, player, selectedCardKeys.has(cardKey) ? cardKey : null);
+        };
         var canPlayCaughtCards = function (cards) {
             return cards.length > 0 && playableStrengths.has(cards[0].strengthRank) &&
                 game.canPlayPile(player, new CardPile(player.name, ...cards));
@@ -728,13 +753,8 @@ GameLayout.extend(class {
                         ? selectedCards.length
                         : ((selectedCardStrength == PresidentCard.clubThreePower()) ? 1 : topPile.length));
                 selectionCount.textContent = (requiredCount == null)
-                    ? `${selectedCards.length} kort valgt. Sveip vannrett over kortene for å bla. Dra eller flick utvalget opp for å legge det ut, eller trykk Enter.`
-                    : `${selectedCards.length} av ${requiredCount} kort valgt. Sveip vannrett over kortene for å bla. Dra eller flick utvalget opp for å legge det ut, eller trykk Enter.`;
-                if (GameLayout.playInputMode() != "flick") {
-                    selectionCount.textContent = requiredCount == null
-                        ? `${selectedCards.length} kort valgt. Trykk Legg ut eller Enter for å spille.`
-                        : `${selectedCards.length} av ${requiredCount} kort valgt. Trykk Legg ut eller Enter for å spille.`;
-                }
+                    ? `${selectedCards.length} kort valgt. Trykk Legg ut eller Enter for å spille. Mellomrom velger ett og ett kort.`
+                    : `${selectedCards.length} av ${requiredCount} kort valgt. Trykk Legg ut eller Enter for å spille. Mellomrom velger ett og ett kort.`;
                 selectionCount.setAttribute("aria-label", selectionCount.textContent);
             } else {
                 selectionCount.textContent = "";
@@ -854,10 +874,10 @@ GameLayout.extend(class {
                                 );
                                 cardButton.title = isPlayable
                                     ? (GameLayout.playInputMode() == "button"
-                                        ? "Klikk for å velge. Trykk Legg ut, Enter eller mellomrom for å spille."
+                                        ? "Klikk for å velge. Trykk Legg ut eller Enter for å spille. Mellomrom velger ett og ett kort."
                                         : GameLayout.playInputMode() == "both"
-                                            ? "Klikk for å velge. Dra til brettet, flick opp eller trykk Legg ut, Enter eller mellomrom for å spille."
-                                            : "Klikk for å velge. Dra til brettet, flick opp eller trykk Enter eller mellomrom for å legge ut.")
+                                            ? "Klikk for å velge. Dra til brettet, flick opp eller trykk Legg ut eller Enter for å spille. Mellomrom velger ett og ett kort."
+                                            : "Klikk for å velge. Dra til brettet, flick opp eller trykk Enter for å legge ut. Mellomrom velger ett og ett kort.")
                                     : "Dette kortet kan ikke spilles nå";
                                 cardButton.setAttribute("aria-pressed", String(isSelected));
                                 cardButton.onclick = function () {
@@ -954,10 +974,13 @@ GameLayout.extend(class {
                     }
                     if (!cardButton.disabled) {
                         cardButton.onkeydown = function (event) {
-                            if ((event.key == "Enter" || event.key == " ") && !event.repeat) {
+                            if (event.key == "Enter" || event.key == " ") {
                                 event.preventDefault();
+                                if (event.repeat) { return; }
                                 releaseHeldCard();
-                                if (game.status == "S" && selectedCardKeys.has(cardKey)) {
+                                if (game.status == "S" && event.key == " " && playableStrengths.has(k.strengthRank)) {
+                                    toggleSingleCard(k);
+                                } else if (game.status == "S" && selectedCardKeys.has(cardKey)) {
                                     playSelectedCards();
                                 } else {
                                     cardButton.click();
@@ -1005,6 +1028,7 @@ GameLayout.extend(class {
         if (previousHandOwner === ownerKey) {
             this.animateHandReflow(element, previousCardBounds);
         }
+        if (handFocus) { this.focusHand(handFocus); }
         element._handSignature = GameLayout.handSignature(game, player);
         element._rebindHand = function (newGame, newPlayer) {
             game = newGame;
@@ -1026,6 +1050,51 @@ GameLayout.extend(class {
                 lowestCardKeys,
                 lowestCardTurnKey
             );
+        }
+    }
+    // Where keyboard focus is in the hand before a redraw removes it; null when it is elsewhere.
+    static captureHandFocus(element) {
+        var focused = document.activeElement;
+        if (!focused) { return null; }
+        if (focused === element || focused === document.getElementById("gameTable")) { return { index: element._parkedFocusIndex || 0 }; }
+        var cards = Array.from(element.querySelectorAll(".game-card"));
+        if (focused === document.getElementById("playButton")) {
+            return { playButton: focused, index: Math.max(0, cards.findIndex(card => card.classList.contains("is-selected"))) };
+        }
+        var index = cards.indexOf(focused);
+        return index < 0 ? null : { key: focused.dataset.cardKey, index };
+    }
+    // Back to the same card, else a raised one, else the nearest. While no card can be used,
+    // the hand itself keeps the focus until the player's next turn, or the table while the hand is hidden.
+    static focusHand({ playButton = null, key = null, index = 0 } = {}) {
+        if (playButton && !playButton.disabled) {
+            playButton.focus({ preventScroll: true });
+            return;
+        }
+        var element = document.getElementById("playerHand");
+        var cards = Array.from(element.querySelectorAll(".game-card"));
+        var usable = cards.filter(card => !card.disabled);
+        var distance = card => Math.abs(cards.indexOf(card) - index);
+        var target = usable.find(card => card.dataset.cardKey == key) ||
+            usable.find(card => card.classList.contains("is-selected")) ||
+            usable.slice().sort((a, b) => distance(a) - distance(b))[0];
+        if (target) {
+            target.focus({ preventScroll: true });
+            return;
+        }
+        element._parkedFocusIndex = index;
+        for (const place of [element, document.getElementById("gameTable")]) {
+            // The results screen hides the hand, which browsers may still report as focused for a moment.
+            if (place.getClientRects().length == 0) { continue; }
+            place.tabIndex = -1;
+            place.focus({ preventScroll: true });
+            // Focusable only while it holds the focus, so that later clicks do not land on it.
+            // Switching to another window also blurs, but keeps it as the active element.
+            place.onblur = () => {
+                if (document.activeElement !== place) { place.removeAttribute("tabindex"); }
+            };
+            if (document.activeElement === place) { return; }
+            place.removeAttribute("tabindex");
         }
     }
     static captureHandCardBounds(element) {

@@ -5969,7 +5969,8 @@ test("desktop and mobile honor saved Flick, Button and Both control choices", ()
                 saved == "flick" || saved == "button" || saved == "both" ? saved : desktop ? "button" : "flick");
         }
     }
-    assert.equal(playButtonContext({ playInput: "flick" }).playButton.hidden, true);
+    // Flick mode hides the button from view only; see hand-keyboard.test.cjs.
+    assert.equal(playButtonContext({ playInput: "flick" }).playButton.hidden, false);
     assert.equal(playButtonContext({ playInput: "button" }).playButton.hidden, false);
     assert.equal(playButtonContext({ playInput: "both" }).playButton.hidden, false);
 });

@@ -4391,6 +4391,15 @@ body[data-message-timer-bar="off"] .game-toast::after {
     display: inline-flex;
 }
 
+/* The button rules above would otherwise keep a full-size box around the clipped button. */
+#playerActions > #playButton.visually-hidden {
+    width: 1px;
+    height: 1px;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+}
+
 #playerActions > #playButton[hidden],
 .setting-row[hidden] {
     display: none;

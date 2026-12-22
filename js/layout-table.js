@@ -145,6 +145,7 @@ GameLayout.extend(class {
         this.updatePlayerStatus(game, player);
         var exchangeActions = document.getElementById("exchangeActions");
         if (exchangeActions) {
+            this.keepFocusThroughRedraw(exchangeActions);
             exchangeActions.replaceChildren();
             exchangeActions.hidden = true;
         }
@@ -847,7 +848,30 @@ GameLayout.extend(class {
         }
         this.keepTurnTimer(table);
     }
+    // Call before the buttons in an element are replaced. Afterwards focus goes to the new copy of
+    // the focused button, or to the hand when that button is gone.
+    static keepFocusThroughRedraw(container) {
+        var focused = typeof document == "undefined" ? null : document.activeElement;
+        if (!focused || !container.children || !Array.from(container.children).some(child => child.contains(focused))) { return; }
+        var buttons = () => Array.from(container.querySelectorAll("button, [role='button']"));
+        var before = buttons();
+        var index = before.indexOf(focused);
+        var label = focused.textContent;
+        // A timer, because the new buttons get their translated text just after the redraw.
+        setTimeout(() => {
+            if (document.activeElement && document.activeElement !== document.body) { return; }
+            var after = buttons();
+            var target = after.find(button => button.textContent == label) ||
+                (after.length == before.length ? after[index] : null);
+            if (target && !target.disabled) {
+                target.focus({ preventScroll: true });
+            } else if (document.getElementById("playerHand").classList.contains("card-hand")) {
+                GameLayout.focusHand();
+            }
+        }, 0);
+    }
     static clearTableContent(table, retainedPile = null, keepSummary = false) {
+        this.keepFocusThroughRedraw(table);
         if (table._pileSummary && !keepSummary) { table._pileSummary.hidden = true; }
         if (table._pileCount && retainedPile == null) { table._pileCount.hidden = true; }
         if (this.turnTimerElement && this.turnTimerElement.parentElement &&
