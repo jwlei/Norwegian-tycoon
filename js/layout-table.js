@@ -224,7 +224,7 @@ GameLayout.extend(class {
             playOrigins != null &&
             pileView != null &&
             pileView.newlyPlayed.length > 0 &&
-            !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            !document.hidden && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         if (shouldAnimateUntrackedPlays) {
             pileView.newlyPlayed.forEach(play => {
                 play.element.querySelectorAll(".table-play__card").forEach(card => {
@@ -563,7 +563,14 @@ GameLayout.extend(class {
             }
             case "S":
                 table.className = "table-deck";
-                this.clearTableContent(table, pileView && pileView.element);
+                var mustBeatPile = player != null && player.turn == 1;
+                var summaryText = game.topPile() == null ? null : mustBeatPile
+                    ? `Du må slå: ${describeRequiredPlay(game)}`
+                    : `På bordet ligger: ${describeRequiredPlay(game)}`;
+                // Hiding an unchanged line and showing it again would restart its delayed fade-in.
+                this.clearTableContent(table, pileView && pileView.element,
+                    summaryText != null && summaryText == table._pileSummaryText);
+                table._pileSummaryText = summaryText;
                 if (game.exchangeReady != null) {
                     var exchangeWaiting = document.createElement("p");
                     exchangeWaiting.className = "exchange-ready-hint";
@@ -603,7 +610,7 @@ GameLayout.extend(class {
                         });
                     }
                 }
-                if (game.topPile() != null) {
+                if (summaryText != null) {
                     var tableSummary = table._pileSummary || document.createElement("div");
                     if (!table._pileSummary) {
                         table._pileSummary = tableSummary;
@@ -617,11 +624,8 @@ GameLayout.extend(class {
                     }
                     tableSummary.hidden = false;
                     tableSummary.className = "table-pile-summary";
-                    var mustBeatPile = player != null && player.turn == 1;
                     tableSummary.classList.toggle("table-pile-summary--required", mustBeatPile);
-                    tableSummary.textContent = mustBeatPile
-                        ? `Du må slå: ${describeRequiredPlay(game)}`
-                        : `På bordet ligger: ${describeRequiredPlay(game)}`;
+                    tableSummary.textContent = summaryText;
                     tableSummary.title = tableSummary.textContent;
                     var topPile = game.topPile();
                     var pulseKey = mustBeatPile
@@ -843,8 +847,8 @@ GameLayout.extend(class {
         }
         this.keepTurnTimer(table);
     }
-    static clearTableContent(table, retainedPile = null) {
-        if (table._pileSummary) { table._pileSummary.hidden = true; }
+    static clearTableContent(table, retainedPile = null, keepSummary = false) {
+        if (table._pileSummary && !keepSummary) { table._pileSummary.hidden = true; }
         if (table._pileCount && retainedPile == null) { table._pileCount.hidden = true; }
         if (this.turnTimerElement && this.turnTimerElement.parentElement &&
             this.turnTimerElement.parentElement.id == "tableStatusDock") {

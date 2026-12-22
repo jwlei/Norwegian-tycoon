@@ -315,6 +315,7 @@ GameLayout.extend(class {
             };
             animation.onfinish = finishAnimation;
             animation.oncancel = finishAnimation;
+            flight.finishFlight = finishAnimation;
         });
         if (pendingAnimations == 0 && onComplete) { onComplete(); }
     }
@@ -352,13 +353,16 @@ GameLayout.extend(class {
         };
     }
     static clearCardFlights() {
-        document.querySelectorAll(".card-flight, .card-discard-flight").forEach(flight => {
+        var flights = Array.from(document.querySelectorAll(".card-flight, .card-discard-flight"));
+        flights.forEach(flight => {
             if (typeof flight.getAnimations == "function") {
                 flight.getAnimations().forEach(animation => animation.cancel());
             }
             if (typeof CardDepth != "undefined") { CardDepth.detach(flight); }
             flight.remove();
         });
+        // A hidden page gets no finish or cancel events until it is shown again, and the bots wait for these flights.
+        flights.forEach(flight => { if (flight.finishFlight) { flight.finishFlight(); } });
     }
     static animateGivenExchangeCards(game, exchange, origins) {
         if (document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
@@ -497,6 +501,7 @@ GameLayout.extend(class {
             };
             animation.onfinish = finishAnimation;
             animation.oncancel = finishAnimation;
+            flight.finishFlight = finishAnimation;
         });
         completeIfReady();
     }

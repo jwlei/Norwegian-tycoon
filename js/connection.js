@@ -749,7 +749,7 @@
         }
 
         function fadeOutToast(node, onComplete) {
-            if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            if (document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
                 onComplete();
                 return;
             }
@@ -763,6 +763,17 @@
                 fill: "forwards"
             });
             animation.onfinish = onComplete;
+        }
+
+        // A hidden page gets no finish events until it is shown again, and the round's end waits for its last toast.
+        function finishToastFades() {
+            document.querySelectorAll("#gameToastRegion .game-toast").forEach(node => {
+                node.getAnimations().filter(animation => animation.onfinish).forEach(animation => {
+                    var complete = animation.onfinish;
+                    animation.onfinish = null;
+                    complete();
+                });
+            });
         }
 
         function hideGameToast(clearHistory = true, animate = false) {
@@ -1238,8 +1249,9 @@
                 GameLayout.clearCardFlights();
                 var hand = document.getElementById("playerHand");
                 if (hand.onpointercancel) { hand.onpointercancel(); }
+                finishToastFades();
             }
-            if (currentGame.turnPause?.presentationVersion == 1) {
+            if (currentGame?.turnPause?.presentationVersion == 1) {
                 completeLocalPresentation(currentGame, currentGame.turnPause);
             }
         });
