@@ -30,7 +30,9 @@ function showDialog(dialogName, isVisible) {
             const menuIsClosed = !game.classList.contains("GameMenuOpen");
             if (menuIsClosed && dialog.returnFocusElement.closest("#gameMenu")) {
                 if (menuToggle && game.classList.contains("game-active")) {
-                    menuToggle.focus();
+                    // The lobby shows the menu itself and hides the toggle, which then cannot take focus.
+                    const toggleIsVisible = menuToggle.getClientRects().length > 0;
+                    (toggleIsVisible ? menuToggle : dialog.returnFocusElement).focus();
                 } else {
                     document.getElementById("newGameButton").focus();
                 }
@@ -94,43 +96,70 @@ document.addEventListener("keydown", event => {
 // The browser's and Android's Back button. Without this, Back left the page in the middle of a
 // game. While a dialog is open or a game is on screen, one extra history entry absorbs the press:
 // Back then closes the dialog, or does what the home button does (which asks first during a round).
+// After each press the page steps forward to that same entry again. It must not push a new one:
+// Chromium's Back button skips the page's entries once it has pushed one after a Back without a tap
+// or key press in between, so the next Back would leave the page.
 var backGuard = {
-    armed: false,
-    dropping: false,
+    onGuard: false,
+    guardIsAhead: false,
+    moving: false,
+    moveTimer: null,
     needed() {
         var shell = document.getElementById("gameShell");
         return document.querySelector(".dialog-container--visible") != null ||
             (shell != null && shell.classList.contains("game-active"));
     },
     sync() {
-        if (this.needed() && !this.armed) {
-            this.armed = true;
+        if (this.moving || this.needed() == this.onGuard) { return; }
+        if (this.onGuard) {
+            // Nothing left to protect: step off the entry so Back leaves the page on the first press.
+            this.move(-1);
+        } else if (this.guardIsAhead) {
+            this.move(1);
+        } else {
             history.pushState({ backGuard: true }, "");
-        } else if (!this.needed() && this.armed && !this.dropping) {
-            // Nothing left to protect: remove the entry so Back leaves the page on the first press.
-            this.dropping = true;
-            history.back();
+            this.onGuard = true;
         }
+    },
+    move(offset) {
+        this.moving = true;
+        // The browser may drop a step, for example when Back is pressed at the same moment. Without the
+        // step forward the next Back would leave the page, so then a new entry is pushed after all. A step
+        // back has no time limit: arriving late, it would be taken for the player pressing Back.
+        if (offset > 0) {
+            this.moveTimer = setTimeout(() => {
+                this.moving = false;
+                this.guardIsAhead = false;
+                if (this.needed()) { this.sync(); }
+            }, 1000);
+        }
+        history.go(offset);
+    },
+    landed(state) {
+        var movedByGuard = this.moving;
+        clearTimeout(this.moveTimer);
+        this.moving = false;
+        this.onGuard = state != null && state.backGuard === true;
+        this.guardIsAhead = !this.onGuard;
+        if (!movedByGuard && !this.onGuard) {
+            var dialog = document.querySelector(".dialog-container--visible");
+            var shell = document.getElementById("gameShell");
+            if (dialog) {
+                dismissDialog(dialog);
+            } else if (shell != null && shell.classList.contains("game-active")) {
+                document.getElementById("homeButton").click();
+            }
+        }
+        this.sync();
     }
 };
 
-window.addEventListener("popstate", () => {
-    var removedByGuard = backGuard.dropping;
-    backGuard.armed = false;
-    backGuard.dropping = false;
-    if (!removedByGuard) {
-        var dialog = document.querySelector(".dialog-container--visible");
-        var shell = document.getElementById("gameShell");
-        if (dialog) {
-            dismissDialog(dialog);
-        } else if (shell != null && shell.classList.contains("game-active")) {
-            document.getElementById("homeButton").click();
-        }
-    }
-    backGuard.sync();
-});
-
 if (typeof MutationObserver == "function" && window.history && typeof history.pushState == "function") {
+    // After a reload the page can already stand on the extra entry.
+    backGuard.onGuard = history.state != null && history.state.backGuard === true;
+    window.addEventListener("popstate", event => backGuard.landed(event.state));
+    // Back from another site can restore this page as it was, but what lay ahead is then that site.
+    window.addEventListener("pageshow", event => { if (event.persisted) { backGuard.guardIsAhead = false; } });
     var backGuardObserver = new MutationObserver(() => backGuard.sync());
     backGuardObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
     if (document.getElementById("gameShell")) {
