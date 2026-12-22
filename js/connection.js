@@ -344,12 +344,12 @@
         async function joinRememberedPlayerOrPrompt() {
             pendingSpectatorJoinName = null;
             var rememberedName = readLastUsedPlayerName();
-            if (currentGame.status == "S" || currentGame.status == "G") {
+            if (["S", "G", "F"].includes(currentGame.status)) {
                 var alreadyPlaying = currentGame.players.some(player =>
                     player.playerKey == getPlayerKey()
                 );
                 if (!alreadyPlaying) {
-                    // Spectate until the round is over, then join automatically.
+                    // Spectate until the lobby opens, then join automatically.
                     pendingSpectatorJoinName = rememberedName != "" ? rememberedName : null;
                     showSpectatorJoinToast();
                     registerWaitingSpectator(currentGame);
@@ -420,9 +420,7 @@
         }
         async function tryJoinWaitingSpectator(game) {
             if (pendingSpectatorJoinName == null || currentGame != game ||
-                currentPlayerName != null || spectatorJoinPending ||
-                game.gameEndVote != null || game.roundStartVote != null ||
-                (game.status != "O" && game.status != "F")) {
+                currentPlayerName != null || spectatorJoinPending || game.status != "O") {
                 return;
             }
             spectatorJoinPending = true;
@@ -430,13 +428,18 @@
                 new PresidentPlayer(pendingSpectatorJoinName, getPlayerKey())
             );
             spectatorJoinPending = false;
-            if (currentGame != game) { return; }
+            if (currentGame != game) {
+                giveSeatBack(game, result.player);
+                return;
+            }
             if (result.player) {
                 pendingSpectatorJoinName = null;
                 currentPlayerName = result.player.name;
                 clearWaitingSpectator();
                 GameLayout.updateSharedView(game, result.player);
                 GameLayout.updatePlayerView(game, result.player);
+            } else if (result.retry) {
+                setTimeout(() => tryJoinWaitingSpectator(game), 1000);
             } else {
                 pendingSpectatorJoinName = null;
                 clearWaitingSpectator();
@@ -1556,9 +1559,14 @@
             }
             if (vote.result != null) {
                 game.claimNeutralRoundStart();
+                // Looks again in case the client that claimed the start disappears.
+                roundVoteRefreshTimer = setTimeout(function () {
+                    roundVoteRefreshTimer = null;
+                    if (currentGame == game && game.status == "F") { handleRoundStartVote(game); }
+                }, 1000);
                 return;
             }
-            var remaining = vote.until - Date.now();
+            var remaining = vote.until - GamePresence.now();
             var humanPlayers = game.players.filter(player => !GamePresence.isBot(game, player));
             var humanIds = new Set(humanPlayers.map(roundVotePlayerId));
             var voteMap = new Map();
@@ -1607,12 +1615,15 @@
                 game.resolveGameEndVote();
                 if (game.gameEndVote == null || game.gameEndVote.id != vote.id) { return; }
             }
-            if (vote.started === true) { return; }
             if (vote.result != null) {
                 game.claimGameEndVote();
+                gameEndVoteRefreshTimer = setTimeout(function () {
+                    gameEndVoteRefreshTimer = null;
+                    if (currentGame == game) { handleGameEndVote(game); }
+                }, 1000);
                 return;
             }
-            var remaining = vote.until - Date.now();
+            var remaining = vote.until - GamePresence.now();
             var humanPlayers = game.players.filter(player => !GamePresence.isBot(game, player));
             var humanIds = new Set(humanPlayers.map(roundVotePlayerId));
             var voteIds = new Set();
@@ -2230,6 +2241,7 @@
                     connectingGame.playedCards = snapshotRecord["playedCards"] || [];
                     connectingGame.dealTotal = snapshotRecord["dealTotal"] || 0;
                     connectingGame.dealStarterStep = snapshotRecord["dealStarterStep"] ?? null;
+                    connectingGame.finishedSeats = snapshotRecord["finishedSeats"] ?? null;
                     connectingGame.roundStartVote = snapshotRecord["roundStartVote"] || null;
                     connectingGame.gameEndVote = snapshotRecord["gameEndVote"] || null;
                     connectingGame.preservePlayerOrderOnStart =
@@ -3336,7 +3348,7 @@
                         showDialog("PlayerName", false);
                     } else {
                         if (submit.cancelled) { return; }
-                        if (currentGame.status == "S" || currentGame.status == "G") {
+                        if (["S", "G", "F"].includes(currentGame.status)) {
                             pendingSpectatorJoinName = requestedName;
                             if (!usesDefaultName) { saveLastUsedPlayerName(requestedName); }
                             registerWaitingSpectator(currentGame);

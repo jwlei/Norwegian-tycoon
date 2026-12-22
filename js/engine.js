@@ -256,6 +256,13 @@ function isStaleSave(current, update, knownRevisions) {
     return true;
 }
 
+// Whoever claims a decided vote carries out the result at once. If that client disappears first,
+// the claim lapses and another client may take over.
+const VOTE_CLAIM_MS = 5000;
+function isVoteClaimed(vote) {
+    return vote.started === true && GamePresence.now() < (vote.startedAt ?? vote.until) + VOTE_CLAIM_MS;
+}
+
 class PresidentGame extends Game {
     constructor(id = null, isPublic = false, rules = {}) {
         super(id);
@@ -322,6 +329,7 @@ class PresidentGame extends Game {
         this.lastHumanActionAt = GamePresence.now();
         this.shuffleStartedAt = GamePresence.now();
         this.fastForward = false;
+        this.finishedSeats = null;
         if (this.status == "O" || this.status == "F") {
             this.roundStartVote = null;
             this.gameEndVote = null;
@@ -510,6 +518,7 @@ class PresidentGame extends Game {
             "skippedTrades": this.skippedTrades || [],
             "dealTotal": this.dealTotal ?? null,
             "dealStarterStep": this.dealStarterStep ?? null,
+            "finishedSeats": this.finishedSeats ?? null,
             "hostKey": this.hostKey,
             "hostName": this.hostName ?? null,
             "isPublic": this.isPublic === true,
@@ -634,7 +643,7 @@ class PresidentGame extends Game {
                         status: replay.status, spillere: PresidentPlayer.serializePlayers(replay.players),
                         spillBunke: replay.serializePiles(), sinTur: replay.turn,
                         roundStarterName: replay.roundStarterName, exchangeReceipts: replay.exchangeReceipts,
-                        exchangeReady: replay.exchangeReady || null
+                        exchangeReady: replay.exchangeReady || null, finishedSeats: replay.finishedSeats ?? null
                     });
                 }
                 var baseline = GamePresence.lastActivityAt(current);
@@ -773,6 +782,7 @@ class PresidentGame extends Game {
         if (finished) {
             // The stats read the players at once, so a player who quit still counts as last.
             var stats = this.recordFinishedPlayerStats();
+            this.finishedSeats = this.players.length;
             this.dropPlayersWhoLeft();
             this.save();
             stats.catch(error => {
@@ -862,7 +872,7 @@ class PresidentGame extends Game {
         var humanPlayers = this.players.filter(player => !GamePresence.isBot(this, player));
         var vote = {
             id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-            until: Date.now() + 150000,
+            until: GamePresence.now() + 150000,
             votes: []
         };
         if (humanPlayers.length == 0) {
@@ -952,18 +962,23 @@ class PresidentGame extends Game {
                     .filter(choice => choice == "lobby").length;
                 var nextRoundVotes = votesByPlayer.size - lobbyVotes;
                 var majority = Math.floor(humanPlayers.length / 2) + 1;
+                var timeUp = timeoutReached || current.until <= GamePresence.now();
                 var result = null;
                 if (lobbyVotes >= majority) {
                     result = "lobby";
                 } else if (nextRoundVotes >= majority) {
                     result = "next_round";
-                } else if (votesByPlayer.size >= humanPlayers.length ||
-                    timeoutReached || current.until <= Date.now()) {
+                } else if (votesByPlayer.size >= humanPlayers.length || timeUp) {
                     if (lobbyVotes == nextRoundVotes) {
                         var host = humanPlayers.find(player => player.playerKey == this.hostKey &&
                             (this.hostName == null || player.name == this.hostName));
                         var hostChoice = host ? votesByPlayer.get(roundVotePlayerId(host)) : null;
-                        if (hostChoice == null) { return; }
+                        if (hostChoice == null) {
+                            // Without the host's vote the tie would hold the room until it expires.
+                            // Nobody having voted at all still waits for the first vote.
+                            if (votesByPlayer.size == 0 || !timeUp) { return; }
+                            hostChoice = "lobby";
+                        }
                         return Object.assign({}, current, { result: hostChoice });
                     }
                     result = lobbyVotes > nextRoundVotes ? "lobby" : "next_round";
@@ -987,23 +1002,24 @@ class PresidentGame extends Game {
     claimGameEndVote() {
         if (!this.canRunVotes()) { return; }
         var vote = this.gameEndVote;
-        if (this.status != "F" || vote == null || vote.result == null) { return; }
+        if (this.status != "F" || vote == null || vote.result == null || isVoteClaimed(vote)) { return; }
         var voteId = vote.id;
         this.databaseRef.child("gameEndVote").transaction(
             current => {
                 if (current == null || current.id != voteId ||
-                    current.result == null || current.started === true) {
+                    current.result == null || isVoteClaimed(current)) {
                     return;
                 }
-                return Object.assign({}, current, { started: true });
+                return Object.assign({}, current, { started: true, startedAt: GamePresence.now() });
             },
             (error, committed, snapshot) => {
                 if (error) {
                     console.error("Kunne ikke starte valgte sluttalternativ.", error);
                     return;
                 }
+                // An answer that took longer than the claim lasts may have been overtaken.
                 if (!committed || snapshot == null || snapshot.val() == null ||
-                    this.status != "F") {
+                    this.status != "F" || !isVoteClaimed(snapshot.val())) {
                     return;
                 }
                 var result = snapshot.val().result;
@@ -1104,9 +1120,12 @@ class PresidentGame extends Game {
     addPlayer(incomingPlayer) {
         return new Promise(resolve => {
             var failure;
+            // Set when the seat may be free later, so a waiting spectator should try again.
+            var retry = false;
             var assignedName = incomingPlayer.name;
             this.databaseRef.transaction(current => {
                 failure = null;
+                retry = false;
                 assignedName = incomingPlayer.name;
                 if (current == null) {
                     failure = "Spillet er ikke tilkoblet.";
@@ -1131,9 +1150,13 @@ class PresidentGame extends Game {
                 }
                 if (current.status != "O" && current.status != "F") {
                     failure = "Ingen nye spillere når spillet pågår.";
+                    retry = true;
                     return;
                 }
-                if (current.gameEndVote != null || current.roundStartVote != null) {
+                // The results screen belongs to the vote: a seat taken before the vote is stored
+                // would skip the results, or be erased by the save that ends the round.
+                if (current.status == "F") {
+                    retry = true;
                     failure = "Vent til avstemningen er ferdig før du blir med i neste runde.";
                     return;
                 }
@@ -1174,14 +1197,13 @@ class PresidentGame extends Game {
                 } else {
                     next.spillere.push(incomingRecord);
                 }
-                if (current.status == "F" || current.preservePlayerOrderOnStart) {
+                if (current.preservePlayerOrderOnStart) {
                     next.spillere = next.spillere.map(player => Object.assign({}, player, {
                         plassering: 0, lastPlacement: 0, presidentStreak: 0, bomsStreak: 0
                     }));
                     next.preservePlayerOrderOnStart = current.lobbyPlayerOrder === true;
                     next.shufflePlayerOrder = current.lobbyPlayerOrder !== true;
                 }
-                next.status = "O";
                 next.playedCards = [];
                 if (incomingPlayer.playerKey != "PC") {
                     next.lastHumanActionAt = Math.max(GamePresence.lastActivityAt(current) ?? 0, GamePresence.now());
@@ -1195,11 +1217,11 @@ class PresidentGame extends Game {
             }, (error, committed, snapshot) => {
                 if (error) {
                     console.error("Kunne ikke legge til spilleren.", error);
-                    resolve({ text: "Kunne ikke legge til spilleren. Prøv igjen." });
+                    resolve({ text: "Kunne ikke legge til spilleren. Prøv igjen.", retry: true });
                     return;
                 }
                 if (!committed) {
-                    resolve({ text: failure || "Kunne ikke legge til spilleren. Prøv igjen." });
+                    resolve({ text: failure || "Kunne ikke legge til spilleren. Prøv igjen.", retry });
                     return;
                 }
                 var record = snapshot.val();
@@ -1358,7 +1380,7 @@ class PresidentGame extends Game {
         if (this.roundStartVote != null) { return this.roundStartVote; }
         var vote = {
             id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-            until: Date.now() + 150000,
+            until: GamePresence.now() + 150000,
             votes: []
         };
         this.roundStartVote = vote;
@@ -1439,26 +1461,22 @@ class PresidentGame extends Game {
                 var neutralVotes = Array.from(votesByPlayer.values()).filter(Boolean).length;
                 var normalVotes = votesByPlayer.size - neutralVotes;
                 var majority = Math.floor(humanPlayers.length / 2) + 1;
+                var timeUp = timeoutReached || current.until <= GamePresence.now();
                 var result = null;
                 if (neutralVotes >= majority) {
                     result = "neutral";
                 } else if (normalVotes >= majority) {
                     result = "normal";
-                } else if (votesByPlayer.size >= humanPlayers.length) {
+                } else if (votesByPlayer.size >= humanPlayers.length || timeUp) {
                     if (neutralVotes == normalVotes) {
                         var host = this.players.find(player => player.playerKey == this.hostKey &&
                             (this.hostName == null || player.name == this.hostName));
                         var hostChoice = host ? votesByPlayer.get(roundVotePlayerId(host)) : undefined;
-                        if (hostChoice === undefined) { return; }
-                        return Object.assign({}, current, { result: hostChoice ? "neutral" : "normal" });
-                    }
-                    result = neutralVotes > normalVotes ? "neutral" : "normal";
-                } else if (timeoutReached || current.until <= Date.now()) {
-                    if (neutralVotes == normalVotes) {
-                        var host = this.players.find(player => player.playerKey == this.hostKey &&
-                            (this.hostName == null || player.name == this.hostName));
-                        var hostChoice = host ? votesByPlayer.get(roundVotePlayerId(host)) : undefined;
-                        if (hostChoice === undefined) { return; }
+                        if (hostChoice === undefined) {
+                            // As above: a tie the host never breaks becomes a normal round.
+                            if (votesByPlayer.size == 0 || !timeUp) { return; }
+                            hostChoice = false;
+                        }
                         return Object.assign({}, current, { result: hostChoice ? "neutral" : "normal" });
                     }
                     result = neutralVotes > normalVotes ? "neutral" : "normal";
@@ -1482,22 +1500,23 @@ class PresidentGame extends Game {
     claimNeutralRoundStart() {
         if (!this.canRunVotes()) { return; }
         var vote = this.roundStartVote;
-        if (this.status != "F" || vote == null || vote.result == null) { return; }
+        if (this.status != "F" || vote == null || vote.result == null || isVoteClaimed(vote)) { return; }
         var voteId = vote.id;
         this.databaseRef.child("roundStartVote").transaction(
             current => {
                 if (current == null || current.id != voteId ||
-                    current.result == null || current.started === true) {
+                    current.result == null || isVoteClaimed(current)) {
                     return;
                 }
-                return Object.assign({}, current, { started: true });
+                return Object.assign({}, current, { started: true, startedAt: GamePresence.now() });
             },
             (error, committed, snapshot) => {
                 if (error) {
                     console.error("Kunne ikke starte neste runde etter avstemningen.", error);
                     return;
                 }
-                if (!committed || snapshot == null || snapshot.val() == null) { return; }
+                if (!committed || snapshot == null || snapshot.val() == null ||
+                    !isVoteClaimed(snapshot.val())) { return; }
                 var result = snapshot.val().result;
                 if (this.status != "F") { return; }
                 this.roundStartVote = null;
@@ -1641,27 +1660,28 @@ class PresidentGame extends Game {
         return 1;
     }
     placementTitle(placement) {
-        if (this.players.length >= 4) {
+        var seats = rankedSeatCount(this);
+        if (seats >= 4) {
             switch (placement) {
                 case 1:
                     return ({ title: "President", img: "president.svg" });
                 case 2:
                     return ({ title: "Visepresident", img: "vice-president.svg" });
-                case this.players.length - 1:
+                case seats - 1:
                     return ({ title: "Viseboms", img: "vice-boms.svg" });
-                case this.players.length:
+                case seats:
                     return ({ title: "Boms", img: "boms.svg" });
                 default:
                     return ({ title: "Nøytral", img: "worker.svg" });
             }
         } else {
-            if (this.players.length == 3 && placement == 2) {
+            if (seats == 3 && placement == 2) {
                 return ({ title: "Nøytral", img: "worker.svg" });
             }
             switch (placement) {
                 case 1:
                     return ({ title: "President", img: "president.svg" });
-                case this.players.length:
+                case seats:
                     return ({ title: "Boms", img: "boms.svg" });
                 default:
                     return ({ title: "Nøytral", img: "worker.svg" });
@@ -2072,6 +2092,13 @@ class PresidentGame extends Game {
                         .sort((a, b) => a.placement - b.placement)
                         .map(player => player.name)
                 );
+                this.finishedSeats = this.players.length;
+                // A replay runs inside a transaction, which may repeat; the real call reports the round.
+                if (!this.replayingExchange) {
+                    this.recordFinishedPlayerStats().catch(error => {
+                        console.error("Kunne ikke lagre spillerstatistikk.", error);
+                    });
+                }
                 this.dropPlayersWhoLeft();
             } else {
                 var startIndex = -1;

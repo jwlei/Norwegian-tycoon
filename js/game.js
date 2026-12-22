@@ -386,11 +386,16 @@ function displayedPlayerPlacement(game, player) {
         other.placement == player.lastPlacement) ? 0 : player.lastPlacement;
 }
 
+// The results screen shows the round as it was played, also after someone has left the table.
+function rankedSeatCount(game) {
+    return game.status == "F" ? Math.max(game.finishedSeats || 0, game.players.length) : game.players.length;
+}
+
 function resultIconForPlacement(game, placement, player = null) {
     if (placement == 1) {
         return "👑" + (player && player.presidentStreak > 1 ? ` 🔥 ×${player.presidentStreak}` : "");
     }
-    if (placement == game.players.length) {
+    if (placement == rankedSeatCount(game)) {
         return "🗑️" + (player && player.bomsStreak > 1 ? ` 🌧️ ×${player.bomsStreak}` : "");
     }
     return null;
