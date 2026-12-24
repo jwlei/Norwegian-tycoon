@@ -147,8 +147,6 @@
                     const layer = svg.querySelector("g[data-foil]");
                     if (!layer) { throw new Error(`Missing printed foil layer for ${id}.`); }
                     layer.setAttribute("opacity", Number(layer.getAttribute("opacity")) * (value.printedFoil ? strength : 0));
-                    layer.style.filter = `saturate(${value.saturation / 100})`;
-                    if (value.blend !== "original") { layer.style.mixBlendMode = value.blend; }
                     image.src = Card.imageSource(new XMLSerializer().serializeToString(svg));
                 }
                 image.alt = `${style} queen of hearts, ${reference ? "without foil" : id + " foil"}`;

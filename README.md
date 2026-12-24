@@ -117,7 +117,7 @@ Existing tuning settings live at the top of their owning file, closure or class,
 - `js/game.js`: lobby settings, presentation durations and flick thresholds (distances in pixels, velocity in pixels per millisecond).
   `CARD_DRAG_TABLE_HIGHLIGHT_ENABLED` defaults to `false`; set it to `true` to restore the table outline when dragging cards over it. Drop detection and card movement are unchanged.
 - `js/connection.js`: starter flash duration and message speeds, in milliseconds.
-- `js/cards.js`: English foil configuration names and approved treatments at the top of `Card`.
+- `js/cards.js`: English foil configuration names and approved treatments at the top of `Card`, and the printed foil patterns in `FoilPrint`. The matching reflections are in `css/foil.css`.
 - `js/card-art.js`: colours, paper and line weights per card style in `STYLES`, and what each style adds around the figures in `ORNAMENT`.
 - `js/card-depth.js`: existing shadow thresholds at the top of `CardDepth`.
 - `js/landing-geometry.js`: card dimensions, projection, light and landing constants at the top of its closure.

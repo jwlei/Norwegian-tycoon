@@ -198,18 +198,18 @@ test("approved English-named foil treatments match the selected printed appearan
     const expected = [
         ["holo", "stripes", 30, 75, true, "soft-light"],
         ["galaxy", "stardust", 30, 50, true, "original"],
-        ["v", "prism", 20, 75, false, "original"],
-        ["vmax", "waves", 0, 100, false, "original"],
+        ["v", "prism", 20, 75, true, "original"],
+        ["vmax", "waves", 0, 100, true, "original"],
         ["vstar", "facets", 30, 75, true, "original"],
         ["full-art", "rings", 20, 75, true, "original"],
         ["trainer-full-art", "weave", 20, 75, true, "original"],
         ["rainbow", "rainbow", 10, 100, true, "original"],
         ["rainbow-alt", "contrast", 30, 100, false, "original"],
         ["gold", "gold-sheen", 30, 100, true, "original"],
-        ["radiant", "grid", 20, 100, false, "original"],
+        ["radiant", "grid", 20, 100, true, "original"],
         ["gallery-holo", "iridescent", 30, 100, true, "original"],
         ["gallery-v", "pearlescent", 30, 75, true, "original"],
-        ["gallery-vmax", "rays", 30, 75, false, "original"]
+        ["gallery-vmax", "rays", 30, 75, true, "original"]
     ];
     for (const [id, name, reduction, saturation, printed, blend] of expected) {
         assert.equal(Card.foilConfigNames[id], name);
@@ -235,14 +235,40 @@ test("approved English-named foil treatments match the selected printed appearan
             const production = decodeURIComponent(card.toImageDataUri(style, id).split(",")[1]);
             const preview = decodeURIComponent(card.toImageDataUri(style, id, false).split(",")[1]);
             const opacity = Number(production.match(/<g data-foil="[^"]+" opacity="([^"]+)"/)[1]);
-            assert.ok(Math.abs(opacity - .23 * (1 - reduction / 100) * Number(printed)) < 1e-10);
-            assert.ok(production.includes(`filter:saturate(${saturation / 100})`));
-            assert.equal(production.includes("mix-blend-mode:soft-light"), blend === "soft-light");
-            assert.match(preview, /<g data-foil="[^"]+" opacity="0.23"/);
+            assert.ok(Math.abs(opacity - (1 - reduction / 100) * Number(printed)) < 1e-10);
+            assert.doesNotMatch(production, /filter|mix-blend-mode/, "The print has its final colours, so no card needs a filter");
+            assert.match(preview, /<g data-foil="[^"]+" opacity="1"/);
             assert.equal(card.toImageDataUri(style, id), Card.imageSource(production),
                 "Preview cache entries do not replace production artwork");
         }
     }
+});
+
+test("every foil prints its own pattern and leaves the rank and suit in both corners clear", () => {
+    const { Card } = fixture().types;
+    const css = fs.readFileSync(path.join(__dirname, "..", "css", "foil.css"), "utf8");
+    const patterns = new Set();
+    for (const { id } of Card.foilOptions().filter(option => option.id != "none")) {
+        const print = Card.foilOverlay(id), pattern = print.replace(/<g data-foil="[^"]+"/, "<g");
+        assert.ok(Buffer.byteLength(print) < 3000, `${id}: ${Buffer.byteLength(print)} bytes`);
+        const ids = Array.from(print.matchAll(/\bid="([^"]+)"/g), match => match[1]);
+        assert.ok(ids.every(name => name.startsWith("card-foil-")), `${id}: ids cannot meet those of the card art`);
+        assert.equal(new Set(ids).size, ids.length);
+        for (const [, name] of print.matchAll(/url\(#([^)]+)\)/g)) { assert.ok(ids.includes(name), `${id}: #${name} exists`); }
+        patterns.add(pattern);
+        assert.ok(css.includes(`.card-preview)[data-foil="${id}"] {`), `${id} has a reflection`);
+        if (!Card.foilTreatment(id).printedFoil) { continue; }
+        assert.match(print, /<g mask="url\(#card-foil-quiet\)">/);
+        for (const centre of ['cx="9" cy="20.5"', 'cx="71" cy="99.5"']) { assert.ok(print.includes(centre), `${id}: ${centre}`); }
+    }
+    assert.equal(patterns.size, 14);
+    for (const [style, outline, rim] of [["normal", "8", "6.5"], ["pixel", "0", "0"]]) {
+        const svg = decodeURIComponent(new Card(2, 12).toImageDataUri(style, "gold").split(",")[1]);
+        assert.ok(svg.includes(`<clipPath id="card-foil-clip"><rect x="1.5" y="1.5" width="77" height="117" rx="${outline}"/>`), style);
+        assert.ok(svg.includes(`<rect x="3" y="3" width="74" height="114" rx="${rim}"`), `${style}: the gilded rim follows the card's corners`);
+    }
+    assert.equal(Card.foilOverlay("none"), "");
+    assert.equal(Card.foilOverlay("no-such-foil"), "");
 });
 
 test("all foil variants combine with all card styles for every card without invalid SVG", () => {
@@ -693,7 +719,7 @@ test("foil overlays cover the full card surface and settings share one card prev
     assert.doesNotMatch(foilCss, /inset:\s*2px;\s*border-radius:\s*6px;/);
     const svg = decodeURIComponent(new types.PresidentCard(1, 5).toImageDataUri("normal", "holo").split(",")[1]);
     assert.match(svg, /clipPath id="card-foil-clip"[\s\S]*?<rect x="1\.5" y="1\.5" width="77" height="117" rx="8"\/>/);
-    assert.match(svg, /<g data-foil="holo" opacity="[^"]+" style="[^"]+" clip-path="url\(#card-foil-clip\)">[\s\S]*?<rect x="1\.5" y="1\.5" width="77" height="117"/);
+    assert.match(svg, /<g data-foil="holo" opacity="[^"]+" clip-path="url\(#card-foil-clip\)"><g mask="url\(#card-foil-quiet\)">/);
     const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
     const settings = html.slice(html.indexOf('class="setting-card-appearance"'),
         html.indexOf('<h3 class="settings-category">Spill og styring</h3>'));
@@ -731,7 +757,7 @@ test("six-second idle foil keeps the blended colour layer still and drifts only 
     assert.match(css, /animation: foil-idle-glare 6s steps\(45\) infinite;/);
     const glareRule = css.match(/\[data-foil\]:not\(\[data-foil="none"\]\)::after \{[^}]*\}/)[0];
     assert.doesNotMatch(glareRule, /mix-blend-mode/, "The glare must not need a pass of its own");
-    assert.match(glareRule, /rgb\(255 255 255 \/ \.077\) 0%, rgb\(255 255 255 \/ \.019\) 25%, transparent 65%/);
+    assert.match(glareRule, /rgb\(255 255 255 \/ var\(--foil-glint\)\) 0%, rgb\(255 255 255 \/ calc\(var\(--foil-glint\) \* \.3\)\) 45%, transparent 100%/);
     assert.match(css, /\.table-play\[data-top-play="false"\] \.card-preview::after \{\s*animation: none !important;/);
     assert.match(depthCss, /\.table-card-pile \.table-play__card\.is-depth-detailed\[data-foil\]:not\(\[data-foil="none"\]\) \{\s*will-change: transform;/,
         "Painted foil must not be repainted when the top cards are promoted at every landing");

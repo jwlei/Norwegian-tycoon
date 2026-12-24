@@ -39,28 +39,37 @@
     inherits: true;
     initial-value: 0%;
 }
+/* Four slots, drawn on top of each other in this order. They are tuned to the card art together with the print in
+   FoilPrint (js/cards.js):
+     --foil-texture   still
+     --foil-spectrum  slides up and down with the light, but stands still at 100% size
+     --foil-bars      slides both ways with the light: the colours
+     --foil-light     the light itself
+   A still slot draws the named pattern, in % of the card so it scales with it and lines up with the printed layer.
+   The rest hold --foil-quiet and --foil-quiet-end: a grey over the index columns that the blend leaves alone. */
 :is(#playerHand .game-card, .card-preview)[data-foil] {
     isolation: isolate;
     /* Match the SVG card outline: its 1.5-unit stroke at x/y 1.5 leaves 0.75 of 80×120 units transparent,
        and the outer corner radius is 8.75 units on a 78.5×118.5 unit card. */
     --foil-inset: 0.625% 0.9375%;
     --foil-radius: 11.15% / 7.38%;
-    --foil-angle: 133deg;
-    --foil-space: 5%;
     --foil-x: calc(50% + (var(--pointer-x, 50%) - 50%) * .8);
     --foil-y: calc(50% + (var(--pointer-y, 50%) - 50%) * .8);
-    --foil-spectrum: repeating-linear-gradient(0deg,
-        #ff7773 5%, #ffed5f 10%, #a8ff5f 15%, #83fff7 20%,
-        #7894ff 25%, #d875ff 30%, #ff7773 35%);
-    --foil-texture: repeating-linear-gradient(45deg, #fff3 0 1px, #0002 1px 3px, transparent 3px 7px);
-    --foil-bars: repeating-linear-gradient(var(--foil-angle),
-        #0e152e 0%, #8faaaa 3.8%, #8fc2c2 4.5%, #8faaaa 5.2%, #0e152e 10% 12%);
-    --foil-light: radial-gradient(farthest-corner circle at var(--foil-x) var(--foil-y),
-        #fff9 5%, #9995 40%, #000 100%);
-    --foil-blend: screen, hue, hard-light;
-    --foil-filter: brightness(.8) contrast(2.95) saturate(.5);
+    --foil-hues: #ff7773, #ffd95f, #a8f06f, #7df0ea, #7894ff, #d885ff, #ff7773;
+    /* Middle grey once --foil-filter has run: 50% divided by its brightness. */
+    --foil-neutral: 150 150 150;
+    --foil-quiet: radial-gradient(ellipse 27% 29% at 11.5% 16.5%, rgb(var(--foil-neutral) / .92) 42%, rgb(var(--foil-neutral) / 0) 100%);
+    --foil-quiet-end: radial-gradient(ellipse 27% 29% at 88.5% 83.5%, rgb(var(--foil-neutral) / .92) 42%, rgb(var(--foil-neutral) / 0) 100%);
+    --foil-texture: var(--foil-quiet);
+    --foil-spectrum: var(--foil-quiet-end);
+    --foil-bars: repeating-linear-gradient(133deg, var(--foil-hues) 50%);
+    /* Sized 100%, so the bright spot sits under the glare instead of running off the card at twice its speed. */
+    --foil-light: radial-gradient(farthest-corner circle at var(--foil-x) var(--foil-y), #c4c4c4 0%, #808080 40%, #484848 100%);
+    --foil-size: 100% 100%, 100% 100%, 220% 220%, 100% 100%;
+    --foil-blend: normal, normal, overlay, normal;
+    --foil-filter: brightness(.85) contrast(1.4);
+    --foil-glint: .2;
     --foil-mix: soft-light;
-    --foil-size: 60%, 200% 700%, 300%, 200%;
     --foil-strength: 1;
     --foil-saturation: 1;
 }
@@ -104,10 +113,10 @@
     border-radius: var(--foil-radius);
     content: "";
     pointer-events: none;
-    /* A plain white stand-in for a soft-light glare: within 6 of 255 levels on any colour (perf/foil-model.cjs),
-       and it needs no off-screen render pass, so it can drift on the compositor for almost nothing. */
-    background: radial-gradient(farthest-corner circle at var(--foil-x) var(--foil-y),
-        rgb(255 255 255 / .077) 0%, rgb(255 255 255 / .019) 25%, transparent 65%);
+    /* Plain white rather than a blended glare: it needs no off-screen render pass, so it can drift on the compositor
+       for almost nothing. */
+    background: radial-gradient(ellipse 58% 42% at var(--foil-x) var(--foil-y),
+        rgb(255 255 255 / var(--foil-glint)) 0%, rgb(255 255 255 / calc(var(--foil-glint) * .3)) 45%, transparent 100%);
     opacity: calc(.3 * var(--foil-strength));
     transition: opacity 400ms ease;
 }
@@ -140,114 +149,101 @@
     transition: opacity 400ms ease, background-position 400ms ease-out;
 }
 
-:is(#playerHand .game-card, .card-preview)[data-foil="holo"] {
-    --foil-texture: repeating-linear-gradient(90deg, #ff3780 0 2px, #000 2px 4px,
-        #56cfff 4px 6px, #000 6px 8px, #eedf10 8px 10px, #000 10px 12px);
-    --foil-spectrum: repeating-linear-gradient(90deg, #c929f1, #0dbde9, #21e985, #eedf10, #f80e7b, #c929f1);
-    --foil-bars: repeating-linear-gradient(90deg, #0a0a0a 0 24px, #fff9 36px,
-        #0a0a0a 42px, #fff9 48px, #0a0a0a 60px 144px);
-    --foil-size: 100% 100%, 200% 200%, 237% 237%, 120% 120%;
-    --foil-blend: soft-light, screen, overlay;
-    --foil-filter: brightness(.75) contrast(3.2) saturate(.66);
+/* Patterns as large as the card fit the second slot and leave the first to the index. */
+:is(#playerHand .game-card, .card-preview):is([data-foil="full-art"], [data-foil="holo"],
+    [data-foil="gallery-v"], [data-foil="gallery-vmax"]) {
+    --foil-blend: normal, hard-light, overlay, normal;
+}
+/* Patterns made of small tiles need the first slot, the only one that never moves. */
+:is(#playerHand .game-card, .card-preview):is([data-foil="trainer-full-art"], [data-foil="vstar"],
+    [data-foil="radiant"], [data-foil="vmax"]) {
+    --foil-spectrum: var(--foil-quiet);
+    --foil-blend: hard-light, normal, overlay, normal;
 }
 
-:is(#playerHand .game-card, .card-preview)[data-foil="galaxy"] {
-    --foil-texture: radial-gradient(circle at 20% 30%, #fff 0 1px, transparent 3px),
-        radial-gradient(circle at 65% 70%, #ffb9f9 0 2px, transparent 5px);
-    --foil-spectrum: repeating-linear-gradient(82deg, #da3832, #dbcc56, #79c73a, #3ac0b7, #4762cf, #aa45d1, #da3832);
-    --foil-size: 23px 37px, 41px 53px, 600% 1200%, 200%, 120%;
-    --foil-blend: color-dodge, color-burn, saturation, screen;
-    --foil-filter: brightness(.75) contrast(1.2) saturate(1.5);
+:is(#playerHand .game-card, .card-preview)[data-foil="full-art"] { /* rings */
+    --foil-spectrum: repeating-radial-gradient(circle, #6c6c6c 0% 3%, #b4b4b4 5%, #6c6c6c 7% 10%);
+    --foil-bars: radial-gradient(circle, var(--foil-hues));
+    --foil-filter: brightness(.85) contrast(1.3) saturate(.8);
+}
+:is(#playerHand .game-card, .card-preview)[data-foil="holo"] { /* stripes */
+    --foil-spectrum: repeating-linear-gradient(90deg, #6c6c6c 0% 2.4%, #b4b4b4 4.1667%, #6c6c6c 5.9% 8.3333%);
+    --foil-bars: repeating-linear-gradient(90deg, var(--foil-hues) 25%);
+    --foil-size: 100% 100%, 100% 100%, 200% 200%, 100% 100%;
+    --foil-filter: brightness(.85) contrast(1.3) saturate(.8);
+}
+:is(#playerHand .game-card, .card-preview)[data-foil="trainer-full-art"] { /* weave */
+    --foil-texture: conic-gradient(from 45deg, #707070 25%, #8a8a8a 0% 50%, #707070 0% 75%, #8a8a8a 0%);
+    --foil-size: 20% 13.3333%, 100% 100%, 220% 220%, 100% 100%;
+}
+:is(#playerHand .game-card, .card-preview)[data-foil="vstar"] { /* facets */
+    --foil-texture: conic-gradient(#9a9a9a 12.5%, #727272 0% 25%, #868686 0% 37.5%, #606060 0% 50%,
+        #828282 0% 62.5%, #a0a0a0 0% 75%, #767676 0% 87.5%, #6a6a6a 0%);
+    --foil-size: 33.3333% 25%, 100% 100%, 220% 220%, 100% 100%;
+}
+:is(#playerHand .game-card, .card-preview)[data-foil="radiant"] { /* grid */
+    --foil-hues: #6fd0ff, #a9a4ff, #ff9fd2, #ffd08a, #6fd0ff;
+    --foil-texture: conic-gradient(#747474 25%, #888 0% 50%, #747474 0% 75%, #888 0%);
+    --foil-size: 25% 16.6667%, 100% 100%, 220% 220%, 100% 100%;
+}
+:is(#playerHand .game-card, .card-preview)[data-foil="vmax"] { /* waves */
+    --foil-hues: #58c4ff, #5fe0c8, #7f92ff, #b08cff, #58c4ff;
+    --foil-texture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 12' preserveAspectRatio='none'%3E%3Cpath fill='%23707070' d='M0 0h40v12H0z'/%3E%3Cpath fill='none' stroke='%23a0a0a0' stroke-width='2.6' d='M-20 0q10 9.6 20 0t20 0 20 0 20 0M-20 12q10 9.6 20 0t20 0 20 0 20 0'/%3E%3C/svg%3E");
+    --foil-bars: repeating-linear-gradient(180deg, var(--foil-hues) 50%);
+    --foil-size: 50% 10%, 100% 100%, 220% 220%, 100% 100%;
+    --foil-filter: brightness(.8) contrast(1.3) saturate(.9);
+    --foil-neutral: 159 159 159;
+}
+:is(#playerHand .game-card, .card-preview)[data-foil="gallery-v"] { /* pearlescent */
+    --foil-hues: #f5a3c4, #f0dcae, #9fe0c6, #a6b9f5, #d8a4ee, #f5a3c4;
+    --foil-spectrum: repeating-radial-gradient(circle at 19% 18%, #707070 0%, #9c9c9c 22%, #707070 44%);
+    --foil-bars: repeating-radial-gradient(circle at 30% 30%, var(--foil-hues) 40%);
+    --foil-filter: brightness(.7) contrast(1.3) saturate(1.3);
+    --foil-neutral: 182 182 182;
+}
+:is(#playerHand .game-card, .card-preview)[data-foil="v"] { /* prism */
+    /* In % of twice the card: the printed beam at 0%, its slim companions 10% to either side. */
+    --foil-bars: repeating-linear-gradient(133deg, #a8f06f 0%, #7df0ea .6%, #7894ff 1.7%, #d885ff 2.8%, #545454 4%, #545454 8.8%,
+        #ffd95f 9.6%, #7df0ea 10%, #7894ff 10.5%, #545454 11.3%, #545454 13.7%, #ff7773 14.5%, #ffd95f 15%, #7df0ea 15.4%, #545454 16.2%,
+        #545454 21%, #ff7773 22.2%, #ffd95f 23.6%, #a8f06f 25%);
+    --foil-size: 100% 100%, 100% 100%, 200% 200%, 100% 100%;
+}
+:is(#playerHand .game-card, .card-preview)[data-foil="gallery-vmax"] { /* rays */
+    --foil-spectrum: repeating-conic-gradient(#686868 0deg 6deg, #b8b8b8 10deg, #686868 14deg 20deg);
+    --foil-bars: repeating-conic-gradient(from 10deg, var(--foil-hues) 120deg);
+    --foil-filter: brightness(.85) contrast(1.35) saturate(.85);
+}
+:is(#playerHand .game-card, .card-preview)[data-foil="galaxy"] { /* stardust */
+    --foil-hues: #ff5fb8, #8f5cff, #2f68ff, #38c8e0, #7a4cff, #ff5fb8;
+    /* Its colour-dodge blend leaves black alone, not grey. */
+    --foil-neutral: 0 0 0;
+    --foil-filter: brightness(.55) contrast(1.3) saturate(1.5);
     --foil-mix: color-dodge;
 }
-
-:is(#playerHand .game-card, .card-preview)[data-foil="vmax"] {
-    --foil-angle: 133deg;
-    --foil-texture: repeating-radial-gradient(ellipse at 35% 60%, #fff8 0 1px, #0008 2px 4px, transparent 5px 9px);
-    --foil-spectrum: repeating-linear-gradient(-33deg, #ce2a24 6%, #9daedf 12%,
-        #2d9992 18%, #1d9724 24%, #b540e4 30%, #ce2a24 36%);
-    --foil-blend: color-burn, screen, soft-light;
-    --foil-size: 60% 30%, 1100% 1100%, 600% 600%, 200% 200%;
-    --foil-filter: brightness(.7) contrast(2.5) saturate(.6);
-}
-
-:is(#playerHand .game-card, .card-preview)[data-foil="vstar"] {
-    --foil-texture: repeating-conic-gradient(from 45deg at 50% 50%, #fff8 0deg 10deg, #0006 10deg 20deg, transparent 20deg 45deg);
-    --foil-size: 30%, 200% 700%, 300%, 200%;
-    --foil-blend: soft-light, hue, hard-light;
-    --foil-filter: brightness(.8) contrast(2) saturate(.75);
-}
-
-:is(#playerHand .game-card, .card-preview)[data-foil="full-art"] {
-    --foil-texture: repeating-radial-gradient(ellipse at center, #fff9 0 1px, transparent 2px 5px, #0005 6px 7px);
-    --foil-size: 50%, 200% 700%, 300%, 200%;
-    --foil-blend: exclusion, hue, hard-light;
-    --foil-filter: brightness(.75) contrast(2) saturate(1.5);
-}
-
-:is(#playerHand .game-card, .card-preview)[data-foil="trainer-full-art"] {
-    --foil-texture: repeating-linear-gradient(30deg, #fff9 0 1px, transparent 2px 6px),
-        repeating-linear-gradient(-30deg, #0006 0 1px, transparent 2px 6px);
-    --foil-size: 50%, 50%, 200% 700%, 300%, 200%;
-    --foil-blend: difference, difference, hue, hard-light;
-    --foil-filter: brightness(.75) contrast(2.5) saturate(.75);
-}
-
-:is(#playerHand .game-card, .card-preview)[data-foil="rainbow"],
-:is(#playerHand .game-card, .card-preview)[data-foil="rainbow-alt"] {
-    --foil-angle: 130deg;
-    --foil-texture: repeating-radial-gradient(circle at center, #fff6 0 1px, #0004 1px 2px, transparent 2px 4px);
-    --foil-spectrum: repeating-linear-gradient(-20deg, #fd4741 7%, #fff397 14%, #a8ff5f 21%,
-        #83fff7 28%, #4bc6ff 35%, #ff49f6 42%, #ff3831 49%);
-    --foil-blend: color-burn, soft-light, normal;
-    --foil-size: 50% 50%, 500% 500%, 1000% 1000%, 200%;
-    --foil-filter: brightness(.85) contrast(2) saturate(.95);
-}
-
-:is(#playerHand .game-card, .card-preview)[data-foil="rainbow-alt"] {
-    --foil-filter: brightness(.85) contrast(3) saturate(.7);
+:is(#playerHand .game-card, .card-preview)[data-foil="rainbow-alt"] { /* contrast */
+    /* Silver slashes through the robes and the open corners. The gaps are where the card art has its faces and indexes. */
+    --foil-texture: linear-gradient(133deg, #000 24.6%, #fff 25.4% 26.4%, #000 27.2% 27.8%, #fff 28.6% 30.6%, #000 31.4% 43%,
+        #fff 43.8% 45%, #000 45.8% 47.4%, #fff 48.2% 51.8%, #000 52.6% 54.2%, #fff 55% 56.2%, #000 57% 68.6%, #fff 69.4% 71.4%,
+        #000 72.2% 72.8%, #fff 73.6% 74.6%, #000 75.4%);
+    --foil-spectrum: repeating-linear-gradient(15deg, #909090 0%, #fff 9%, #909090 18%);
+    --foil-size: 100% 100%, 200% 300%, 220% 220%, 100% 100%;
+    --foil-blend: multiply, overlay, overlay, normal;
+    --foil-filter: contrast(1.4) saturate(.6);
     --foil-mix: exclusion;
 }
-
-:is(#playerHand .game-card, .card-preview)[data-foil="gold"] {
-    --foil-angle: 110deg;
-    --foil-spectrum: repeating-linear-gradient(110deg, #775120 0%, #bfa56e 2.5%,
-        #d8b75c 5%, #bfa56e 7.5%, #463719 10% 15%);
-    --foil-bars: repeating-linear-gradient(20deg, #fff5 0 1px, #0004 2px 3px, transparent 4px 8px);
-    --foil-blend: color-burn, darken, soft-light;
-    --foil-filter: brightness(.95) contrast(3) saturate(.66);
+:is(#playerHand .game-card, .card-preview)[data-foil="rainbow"] { /* rainbow */
+    /* The printed bow and echo when the light is centred: middle 72 units below the card's, 100% = 220 units. */
+    --foil-bars: radial-gradient(circle at 50% 77.6%, #5c5c5c 20.5%, #b86cf5 23.6%, #6f8cff 25.7%, #5fe6e0 27.8%, #8fe85a 29.9%, #ffd24a 32%,
+        #ff6a66 34.1%, #5c5c5c 37.2%, #5c5c5c 48.2%, #ff6a66 50%, #ffd24a 51.2%, #8fe85a 52.4%, #5fe6e0 53.5%, #6f8cff 54.7%, #b86cf5 55.9%, #5c5c5c 57.7%);
+    --foil-filter: brightness(.85) contrast(1.3) saturate(.85);
 }
-
-:is(#playerHand .game-card, .card-preview)[data-foil="radiant"] {
-    --foil-spectrum: repeating-linear-gradient(55deg, #ffa19e, #55b2ff, #ffc792, #82ffd5, #fdaaf0, #94f1ff, #ffa19e);
-    --foil-texture: repeating-linear-gradient(45deg, #111 0 2px, #555 3px, #aaa 4px, #555 5px, #111 6px 8px);
-    --foil-bars: repeating-linear-gradient(-45deg, #111 0 2px, #555 3px, #aaa 4px, #555 5px, #111 6px 8px);
-    --foil-size: 100% 100%, 400% 400%, 100% 100%, 200%;
-    --foil-blend: screen, difference, soft-light;
-    --foil-filter: brightness(.9) contrast(1.8) saturate(.9);
-}
-
-:is(#playerHand .game-card, .card-preview)[data-foil="gallery-holo"] {
-    --foil-texture: linear-gradient(transparent, transparent);
-    --foil-spectrum: repeating-linear-gradient(-22deg, #ae66ca 5%, #e44d48 10%,
-        #d8c537 15%, #7cc93e 20%, #50b1aa 25%, #88a0ff 30%, #b069cc 35%);
-    --foil-bars: linear-gradient(transparent, transparent);
-    --foil-size: 100%, 200% 400%, 100%, 200%;
-    --foil-filter: brightness(.8) contrast(2.3) saturate(1.1);
+:is(#playerHand .game-card, .card-preview)[data-foil="gallery-holo"] { /* iridescent */
+    --foil-filter: brightness(.9) contrast(1.5) saturate(1.2);
+    --foil-neutral: 142 142 142;
     --foil-mix: hard-light;
 }
-
-:is(#playerHand .game-card, .card-preview)[data-foil="gallery-v"] {
-    --foil-texture: repeating-radial-gradient(ellipse at 35% 60%, #fff9 0 1px, #0006 2px 3px, transparent 4px 7px);
-    --foil-blend: exclusion, hue, hard-light;
-    --foil-filter: brightness(.8) contrast(2.5) saturate(1);
-}
-
-:is(#playerHand .game-card, .card-preview)[data-foil="gallery-vmax"] {
-    --foil-texture: repeating-conic-gradient(from 20deg, #fff9 0deg 8deg, transparent 8deg 15deg, #0006 15deg 20deg, transparent 20deg 30deg);
-    --foil-size: 48%, 200% 700%, 300%, 200%;
-    --foil-blend: exclusion, hue, hard-light;
-    --foil-filter: brightness(.9) contrast(2.5) saturate(1);
+:is(#playerHand .game-card, .card-preview)[data-foil="gold"] { /* gold sheen */
+    --foil-bars: repeating-linear-gradient(110deg, #ffdc78 0%, #ffc02c 1.5%, #a86c10 5%, #4a2c00 9% 14%, #a86c10 18%, #ffc02c 23.5%, #ffdc78 25%);
 }
 
 @keyframes foil-idle-glare {

@@ -121,10 +121,6 @@
                 if (!printedFoil) { throw new Error("Expected a printed foil layer in the card artwork."); }
                 printedFoil.setAttribute("opacity", Number(printedFoil.getAttribute("opacity")) *
                     (adjusted && !printed.checked ? 0 : strength));
-                if (adjusted) {
-                    printedFoil.style.filter = `saturate(${saturation.value})`;
-                    if (blend.value !== "original") { printedFoil.style.mixBlendMode = blend.value; }
-                }
             }
             image.src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
             image.alt = unfoiled ? "Queen of hearts, original design without foil" :
