@@ -112,7 +112,7 @@ function fixture({ tableHighlight = false, flickDistance = null } = {}) {
             querySelectorAll: () => []
         }
     });
-    for (const name of ["cards.js", "player.js", "bot.js", "presence.js", "game.js", "layout.js", "layout-animations.js", "layout-table.js", "layout-hand.js", "engine.js"]) {
+    for (const name of ["card-art.js", "cards.js", "player.js", "bot.js", "presence.js", "game.js", "layout.js", "layout-animations.js", "layout-table.js", "layout-hand.js", "engine.js"]) {
         let code = source(name);
         if (name == "game.js" && tableHighlight) {
             code = code.replace("const CARD_DRAG_TABLE_HIGHLIGHT_ENABLED = false;", "const CARD_DRAG_TABLE_HIGHLIGHT_ENABLED = true;");
@@ -641,6 +641,9 @@ test("locked card styles disable only selection while their previews stay intera
     const start = connection.indexOf("        function isCardStyleUnlocked(");
     const end = connection.indexOf("        updateCardStyleButtons();", start);
     vm.runInContext(connection.slice(start, end), f.context);
+    f.context.updateCardStyleButtons();
+    assert.equal(bound.length, 0, "No previews are drawn before the menu is opened");
+    f.context.document.getElementById("dialogCardStyle").classList.add("dialog-container--visible");
     f.context.updateCardStyleButtons();
     assert.equal(rows[0].hidden, true);
     assert.equal(rows[1].querySelector(".card-style-option__select").disabled, false);

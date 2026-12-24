@@ -99,7 +99,7 @@ function page() {
         CustomEvent: class {}, localStorage: { getItem: () => null },
         window: { innerWidth: 400, innerHeight: 300, matchMedia: () => ({ matches: false }), requestAnimationFrame }
     });
-    for (const name of ["cards.js", "player.js", "bot.js", "presence.js", "game.js", "layout.js",
+    for (const name of ["card-art.js", "cards.js", "player.js", "bot.js", "presence.js", "game.js", "layout.js",
         "layout-animations.js", "layout-table.js", "engine.js"]) {
         vm.runInContext(source(name), context);
     }

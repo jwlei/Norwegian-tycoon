@@ -61,7 +61,8 @@ const hexToChannels = hex => hex.match(/../g).map(part => parseInt(part, 16) / 2
 
 function loadCard() {
     const context = vm.createContext({ console, getCookie: () => "", setTimeout, encodeURIComponent, decodeURIComponent });
-    vm.runInContext(`${fs.readFileSync(path.join(ROOT, "js", "cards.js"), "utf8")}\nthis.Card = Card;`, context);
+    const source = file => fs.readFileSync(path.join(ROOT, "js", file), "utf8");
+    vm.runInContext(`${source("card-art.js")}\n${source("cards.js")}\nthis.Card = Card;`, context);
     return context.Card;
 }
 // Every solid colour in every card style's artwork, so the fit is judged on what cards really show.

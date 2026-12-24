@@ -656,11 +656,11 @@ function loadGame(cardStyle = null, globals = {}) {
         console, getCookie: () => null, getPlayerKey: () => "human-key", setTimeout: () => 0,
         localStorage: { getItem: () => cardStyle }, ...globals
     });
-    for (const file of ["cards.js", "player.js", "bot.js", "presence.js", "game.js", "layout.js", "layout-animations.js", "layout-table.js", "layout-hand.js", "engine.js"]) {
+    for (const file of ["card-art.js", "cards.js", "player.js", "bot.js", "presence.js", "game.js", "layout.js", "layout-animations.js", "layout-table.js", "layout-hand.js", "engine.js"]) {
         const source = fs.readFileSync(path.join(__dirname, "..", "js", file), "utf8");
         vm.runInContext(source, context);
     }
-    return vm.runInContext("({ PresidentGame, PresidentPlayer, PresidentCard, CardPile, BotAI, GameLayout, GamePresence, exchangeSummaryDuration, activeTradeOffer, isLobbyHost, availablePlayerName, sanitizePlayerName, playerNameProblem, BOT_NAMES, resultIconForPlacement, displayedPlayerPlacement, assignPlayerColors, isGiftPackage, isCardAllowedForExchange, chooseSuggestedPlayStrength, isSneakyTradeAvailable, hasSneakyConsent, tryAutoPass, getAvailableExchangeCards })", context);
+    return vm.runInContext("({ CardArt, Card, PresidentGame, PresidentPlayer, PresidentCard, CardPile, BotAI, GameLayout, GamePresence, exchangeSummaryDuration, activeTradeOffer, isLobbyHost, availablePlayerName, sanitizePlayerName, playerNameProblem, BOT_NAMES, resultIconForPlacement, displayedPlayerPlacement, assignPlayerColors, isGiftPackage, isCardAllowedForExchange, chooseSuggestedPlayStrength, isSneakyTradeAvailable, hasSneakyConsent, tryAutoPass, getAvailableExchangeCards })", context);
 }
 
 function independentExchangeFixture() {
@@ -3233,7 +3233,7 @@ test("settings show the localized selected style name and refresh the shared pre
         updateCardAppearancePreview: () => previewUpdates++,
         document: {
             documentElement: { dataset: {} },
-            getElementById: id => id == "cardStyleCurrentName" ? label : {},
+            getElementById: id => id == "cardStyleCurrentName" ? label : { classList: { contains: () => false } },
             querySelectorAll: () => [],
             querySelector: () => ({
                 textContent: context.selectedName,
@@ -4102,10 +4102,14 @@ test("a spectator who leaves during registration is never added after leaving", 
     assert.equal(writes, 0);
 });
 
+const cardStylesInMenu = () => Array.from(fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8")
+    .matchAll(/class="card-style-option" data-card-style="([^"]+)"/g), match => match[1]);
+const cardSvg = uri => decodeURIComponent(uri.slice(uri.indexOf(",") + 1));
+
 test("every card renders in each style with distinct artwork", () => {
     const { PresidentCard } = loadGame();
-    const styles = ["normal", "holo", "gold", "pixel", "parallax", "neon", "botanical",
-        "monochrome", "minimalist", "cyberpunk", "glitched", "cosmic", "origami", "gothic", "silver", "crystal"];
+    const styles = cardStylesInMenu();
+    assert.equal(styles.length, 28);
     for (let suit = 1; suit <= 4; suit++) {
         for (let rank = 1; rank <= 13; rank++) {
             const card = new PresidentCard(suit, rank);
@@ -4119,6 +4123,36 @@ test("every card renders in each style with distinct artwork", () => {
             }
         }
     }
+});
+
+test("card art keeps the outline that card depth reads, and stays small enough for phones", () => {
+    const { PresidentCard, Card } = loadGame();
+    const check = (name, uri, limit, radius = "8") => {
+        const svg = cardSvg(uri), outline = svg.replace(/<defs>[\s\S]*?<\/defs>/g, "").match(/<rect\b[^>]*>/)[0];
+        for (const [attribute, value] of Object.entries({ x: "1.5", y: "1.5", width: "77", height: "117", rx: radius, "stroke-width": "1.5" })) {
+            assert.ok(outline.includes(` ${attribute}="${value}"`), `${name}: outline ${attribute}`);
+        }
+        assert.match(outline, / stroke="#[0-9a-f]{6}"/i, `${name}: the 3D edge takes its colour from the outline`);
+        assert.ok(Buffer.byteLength(svg) <= limit, `${name}: ${Buffer.byteLength(svg)} bytes`);
+        const ids = Array.from(svg.matchAll(/\bid="([^"]+)"/g), match => match[1]);
+        assert.equal(new Set(ids).size, ids.length, `${name}: ids are unique`);
+        for (const [, id] of svg.matchAll(/(?:url\(#|href="#)([^")]+)/g)) { assert.ok(ids.includes(id), `${name}: #${id} exists`); }
+    };
+    for (const style of cardStylesInMenu()) {
+        for (let suit = 1; suit <= 4; suit++) {
+            for (let rank = 1; rank <= 13; rank++) {
+                check(`${style} ${suit}-${rank}`, new PresidentCard(suit, rank).toImageDataUri(style),
+                    rank == 1 || rank > 10 ? 14000 : 7000, style == "pixel" ? "0" : "8");
+            }
+        }
+    }
+    for (const variant of [0, 1]) { check(`back ${variant}`, Card.createBack(variant).toImageDataUri(), 10000); }
+});
+
+test("every style in the menu has its own art, and an unknown style falls back to Classic", () => {
+    const { CardArt } = loadGame();
+    assert.deepEqual([...CardArt.styles].sort(), cardStylesInMenu().sort());
+    assert.equal(CardArt.face(2, 12, "no-such-style"), CardArt.face(2, 12, "normal"));
 });
 
 test("new card styles can be restored from local settings", () => {

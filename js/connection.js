@@ -2622,6 +2622,8 @@
             var style = GameLayout.cardStyle();
             document.documentElement.dataset.cardStyle = style;
             var previewCards = [new PresidentCard(2, 1), new PresidentCard(1, 12), new PresidentCard(4, 7)];
+            // Three cards in every style are too much to draw for a menu that may never be opened
+            var menuIsOpen = document.getElementById("dialogCardStyle").classList.contains("dialog-container--visible");
             var unlockedStyles = 0, shownStyles = 0;
             document.querySelectorAll(".card-style-option").forEach(row => {
                 row.hidden = row.dataset.cardStyle == "botanical" && !GameLayout.canUseBotanicalStyle();
@@ -2638,7 +2640,7 @@
                 unlock.textContent = unlocked ? "" : localizedMessage(unlockText(Card.styleUnlockRounds(row.dataset.cardStyle)));
                 unlock.hidden = unlocked;
                 var holder = row.querySelector(".card-style-option__cards");
-                if (holder != null && (holder.childElementCount == 0 || holder.dataset.foil != GameLayout.cardFoil())) {
+                if (menuIsOpen && holder != null && (holder.childElementCount == 0 || holder.dataset.foil != GameLayout.cardFoil())) {
                     holder.replaceChildren();
                     holder.dataset.foil = GameLayout.cardFoil();
                     previewCards.forEach(card => {
@@ -2668,9 +2670,10 @@
 
         document.getElementById("cardStyleOpenButton").addEventListener("click", function () {
             if (cardAppearanceIsLocked()) { return; }
-            refreshPlayerPresidentWins();
             showDialog("Settings", false);
             showDialog("CardStyle", true);
+            // After opening: the refresh also draws the previews, which it skips while the menu is closed
+            refreshPlayerPresidentWins();
         });
 
         // Card style and foil follow the player ID, so a PIN login restores them on other devices.

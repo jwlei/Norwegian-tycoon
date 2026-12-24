@@ -79,7 +79,7 @@ function fixture({ mode = "button", hand = [[1, 4], [2, 4], [1, 9]], top = null,
         window: { matchMedia: () => ({ matches: true }), setTimeout() {}, requestAnimationFrame: () => 0 },
         localStorage: { getItem: () => "normal" }
     });
-    for (const name of ["cards.js", "player.js", "bot.js", "presence.js", "game.js", "layout.js", "layout-animations.js", "layout-table.js", "layout-hand.js", "engine.js"]) {
+    for (const name of ["card-art.js", "cards.js", "player.js", "bot.js", "presence.js", "game.js", "layout.js", "layout-animations.js", "layout-table.js", "layout-hand.js", "engine.js"]) {
         vm.runInContext(source(name), context);
     }
     const shared = source("shared.js");

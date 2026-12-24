@@ -103,7 +103,7 @@ The game uses Firebase Realtime Database with Firebase Anonymous Authentication.
 | Path | Contents |
 | --- | --- |
 | `index.html`, `rules/`, `en/` | Pages. Scripts load in dependency order from `index.html`. |
-| `js/` | Game rules (`cards.js`, `player.js`, `engine.js`), bots, presence, rendering (`layout*.js`, `card-depth.js`), networking and UI wiring (`connection.js`), localization (`i18n.js`). |
+| `js/` | Game rules (`cards.js`, `player.js`, `engine.js`), card art (`card-art.js`), bots, presence, rendering (`layout*.js`, `card-depth.js`), networking and UI wiring (`connection.js`), localization (`i18n.js`). |
 | `css/` | Base styles, themes, foils and card depth. |
 | `tests/` | Automated `node --test` suites. |
 | `sandbox/` | Manual preview pages and interaction labs that run without Firebase. |
@@ -118,6 +118,7 @@ Existing tuning settings live at the top of their owning file, closure or class,
   `CARD_DRAG_TABLE_HIGHLIGHT_ENABLED` defaults to `false`; set it to `true` to restore the table outline when dragging cards over it. Drop detection and card movement are unchanged.
 - `js/connection.js`: starter flash duration and message speeds, in milliseconds.
 - `js/cards.js`: English foil configuration names and approved treatments at the top of `Card`.
+- `js/card-art.js`: colours, paper and line weights per card style in `STYLES`, and what each style adds around the figures in `ORNAMENT`.
 - `js/card-depth.js`: existing shadow thresholds at the top of `CardDepth`.
 - `js/landing-geometry.js`: card dimensions, projection, light and landing constants at the top of its closure.
 - `js/presence.js`, `js/player.js` and `js/bot.js` already keep their settings at the top of their owning scope.
