@@ -4128,6 +4128,7 @@ test("every card renders in each style with distinct artwork", () => {
 test("card art keeps the outline that card depth reads, and stays small enough for phones", () => {
     const { PresidentCard, Card } = loadGame();
     const check = (name, uri, limit, radius = "8") => {
+        assert.match(cardSvg(uri), /^<svg [^>]*\bwidth="80" height="120"/, `${name}: Firefox squeezes an SVG without its own size on a canvas`);
         const svg = cardSvg(uri), outline = svg.replace(/<defs>[\s\S]*?<\/defs>/g, "").match(/<rect\b[^>]*>/)[0];
         for (const [attribute, value] of Object.entries({ x: "1.5", y: "1.5", width: "77", height: "117", rx: radius, "stroke-width": "1.5" })) {
             assert.ok(outline.includes(` ${attribute}="${value}"`), `${name}: outline ${attribute}`);
